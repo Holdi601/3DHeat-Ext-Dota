@@ -33,6 +33,10 @@ Map and replays in one program, heat3d-dota (was heat3d-dota-maps and 3DHeat-Ext
   adds under a new name. The old map versions kept for replays (`dota_683` ...), the terrains, tutorials,
   tests, the hero loadout, film and VR sets and the asset libraries are no longer reported as new maps.
 - `models --only <ids>` keeps the pack's other models in its index (it wrote an index of just those).
+- Maps extracted before the extract record (`.heat3d-extract.json`) existed are no longer all called
+  outdated: when every output is newer than the game files it was made from it counts as current
+  (`"untracked": true` in `status --json`, not recorded), otherwise outdated. A game file rewritten
+  within the same second as its record is compared by its content.
 
 ## 0.4.0
 

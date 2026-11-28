@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -160,6 +161,7 @@ def test_status_lists_the_new_items(tmp_path, capsys):
     (out / "catalog.json").write_text(json.dumps({"format": "3dheat-catalog", "items": [
         {"id": "npc_dota_hero_axe", "kind": "hero"}, {"id": "item_blink", "kind": "item"},
         {"id": "npc_dota_creep_badguys_melee", "kind": "unit"}]}))
+    os.utime(out / "catalog.json", (1, 1))  # older than the game files: outdated
     g = dataclasses.replace(S.SPEC.games[0], find=lambda given: root)
     entry.main(dataclasses.replace(S.SPEC, games=[g]), ["status", "--json"])
     game = json.loads(capsys.readouterr().out)["games"][0]
