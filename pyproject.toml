@@ -5,17 +5,19 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "heat3d-ext-dota"
 version = "0.5.0"
-description = "Dota 2's map from your own install into a 3DHeat level: ground, cliffs, water, trees and buildings, read by Source2Viewer's CLI"
+description = "Dota 2 for 3DHeat: the map from your own install as a level (ground, cliffs, water, trees, buildings; read by Source2Viewer's CLI), and replays (.dem) as tables (read with gem-dota)"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.24", "fast-simplification>=0.1"]
+dependencies = ["numpy>=1.24", "fast-simplification>=0.1", "gem-dota>=0.14,<0.15", "pyarrow>=14"]
 
 [project.optional-dependencies]
 test = ["pytest>=8.0"]
 
 [project.scripts]
+heat3d-dota = "heat3d_ext_dota.standalone_spec:main"
 heat3d-dota-maps = "heat3d_ext_dota.cli:main"
+heat3d-dota-replay = "heat3d_ext_dota.replay_cli:main"
 
 [tool.setuptools]
 packages = ["heat3d_ext_dota", "heat3d_ext_dota.app"]

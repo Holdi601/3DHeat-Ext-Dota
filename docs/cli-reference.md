@@ -6,7 +6,7 @@ nav_order: 90
 # Command reference
 
 Generated from the code by `tools/gen_docs_reference.py`: do not edit by hand.
-The other pages explain each command step by step.
+The other pages explain each command step by step. The standalone program `heat3d-dota` runs both tools: `heat3d-dota heat3d-dota-maps <verb> ...`, `heat3d-dota heat3d-dota-replay <verb> ...`.
 
 ## `heat3d-dota-maps`
 
@@ -31,7 +31,7 @@ options:
   --version             show program's version number and exit
 ```
 
-## `list`
+### `heat3d-dota-maps list`
 
 ```text
 usage: heat3d-dota-maps list [-h] [--game GAME] [--source2viewer SOURCE2VIEWER]
@@ -45,7 +45,7 @@ options:
                         then the current folder and this tool's)
 ```
 
-## `level`
+### `heat3d-dota-maps level`
 
 ```text
 usage: heat3d-dota-maps level [-h] -o OUT [--game GAME]
@@ -68,7 +68,27 @@ options:
                         keeps every triangle)
 ```
 
-## `catalog`
+### `heat3d-dota-maps layouts`
+
+```text
+usage: heat3d-dota-maps layouts [-h] -o OUT [--game GAME]
+                                [--source2viewer SOURCE2VIEWER]
+                                [map]
+
+positional arguments:
+  map                   the map's name as list prints it (default: dota)
+
+options:
+  -h, --help            show this help message and exit
+  -o, --out OUT         the .layouts.json to write, or the folder of the map's level
+  --game GAME           the Dota 2 folder, `dota 2 beta` or its game/dota (default:
+                        found in your Steam libraries)
+  --source2viewer SOURCE2VIEWER
+                        Source2Viewer-CLI's path (default: HEAT3D_SOURCE2VIEWER, PATH,
+                        then the current folder and this tool's)
+```
+
+### `heat3d-dota-maps catalog`
 
 ```text
 usage: heat3d-dota-maps catalog [-h] [-o OUT] [--game GAME]
@@ -85,7 +105,7 @@ options:
                         then the current folder and this tool's)
 ```
 
-## `models`
+### `heat3d-dota-maps models`
 
 ```text
 usage: heat3d-dota-maps models [-h] [-o OUT] [--only ONLY [ONLY ...]] [--game GAME]
@@ -104,6 +124,51 @@ options:
                         then the current folder and this tool's)
 ```
 
+## `heat3d-dota-replay`
+
+```text
+usage: heat3d-dota-replay [-h] [--version] {list,convert} ...
+
+Dota 2 replays (.dem) into 3DHeat tables
+
+positional arguments:
+  {list,convert}
+    list          where Dota 2 saves replays, and the replays there
+    convert       each replay as 3DHeat tables: <match>.parquet, .match.json and
+                  sidecars
+
+options:
+  -h, --help      show this help message and exit
+  --version       show program's version number and exit
+```
+
+### `heat3d-dota-replay list`
+
+```text
+usage: heat3d-dota-replay list [-h] [--game GAME]
+
+options:
+  -h, --help   show this help message and exit
+  --game GAME  the Dota 2 folder, `dota 2 beta` or its game/dota (default: found in
+               your Steam libraries)
+```
+
+### `heat3d-dota-replay convert`
+
+```text
+usage: heat3d-dota-replay convert [-h] -o OUT [--game GAME] [--hz HZ] [replay ...]
+
+positional arguments:
+  replay         a .dem replay or a folder of them (default: Dota 2's replays folder)
+
+options:
+  -h, --help     show this help message and exit
+  -o, --out OUT  the folder to write to
+  --game GAME    the Dota 2 folder, `dota 2 beta` or its game/dota (default: found in
+                 your Steam libraries); only used without a replay
+  --hz HZ        hero samples a second (default 7.5, every fourth tick)
+```
+
 ## Output
 
 ### `.glb` parts
@@ -111,3 +176,25 @@ options:
 `ground:terrain`, `structure:terrain`, `water:<surface>` (one per water surface of the collision mesh), `structure:tree` (ent_dota_tree), and per building class: `structure:tower` (npc_dota_tower), `structure:barracks` (npc_dota_barracks), `structure:ancient` (npc_dota_fort), `structure:filler` (npc_dota_building), `structure:outpost` (npc_dota_watch_tower), `structure:fountain` (ent_dota_fountain), `structure:shrine` (npc_dota_xp_fountain), `structure:lotus_pool` (npc_dota_lotus_pool), `structure:twin_gate` (npc_dota_unit_twin_gate), `structure:watcher` (npc_dota_lantern), `structure:neutral_stash` (ent_dota_neutral_item_stash).
 
 `asset.generator`: `heat3d_ext_dota`.
+
+### `<match>.parquet`
+
+`time`, `tick`, `event`, `slot`, `player`, `hero`, `team`, `life`, `x`, `y`, `z`, `health`, `maxHealth`, `level`, `other`, `value`, `text`, `dirX`, `dirY`, `dirZ`, `mana`, `maxMana`, `xp`, `strength`, `agility`, `intellect`, `armor`, `magicResist`, `moveSpeed`, `damageMin`, `damageMax`, `attackRange`, `healthRegen`, `manaRegen`, `moving`, `abilityPoints`, `recentDamage`, `items`, `cursorX`, `cursorY`.
+
+Footer `heat3d` hints: kind `dota2-replay`, axes {'up': 'z', 'flipX': False, 'flipY': True, 'flipZ': False, 'scale': 1}.
+
+### `<match>.units.parquet`
+
+Footer kind `dota2-replay-units`; extra columns `name`, `class`, `team`, `health`, `owner`, `match`.
+
+### `<match>.combatlog.parquet`
+
+`time`, `tick`, `log_type`, `attacker_name`, `damage_source_name`, `target_name`, `inflictor_name`, `value`, `attacker_is_hero`, `target_is_hero`, `attacker_is_illusion`, `target_is_illusion`, `ability_level`, `gold_reason`, `xp_reason`, `value_name`, `damage_type`, `stun_duration`, `neutral_camp_type`, `neutral_camp_team`, `location_x`, `location_y`, `timestamp_s`, `game_time_s`, `will_reincarnate`, `visible_radiant`, `visible_dire`, `modifier_duration_s`, `modifier_elapsed_duration_s`, `attacker_team`, `target_team`, `source`, `aura_modifier`, `modifier_purged`, `modifier_purged_duration_s`, `rune_type`.
+
+### Kept whole
+
+`<match>.packets.parquet`, `<match>.entities.parquet`, `<match>.strings.parquet`.
+
+### `<match>.match.json`
+
+`format` `heat3d-dota-match`; `selfCheck.completeness` counts what was read and kept, `selfCheck.crossCheck` the scoreboard against the game's own record.

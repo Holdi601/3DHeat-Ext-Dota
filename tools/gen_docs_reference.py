@@ -1,7 +1,8 @@
 """Write docs/cli-reference.md from the code itself, so the reference cannot drift.
 
-The options come from the program's own `--help`; the level's parts from the
-part names the code gives them.
+The options come from the programs' own `--help`; the level's parts from the
+part names the code gives them, the tables' columns from the column names the
+code writes.
 
     python tools/gen_docs_reference.py          # rewrite the page
     python tools/gen_docs_reference.py --check  # exit 1 when the page is stale
@@ -13,35 +14,49 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "cli-reference.md"
-COMMAND = "heat3d-dota-maps"
-VERBS = ["list", "level", "catalog", "models"]
+#: Each command-line tool: its name, the module that runs it, its verbs.
+COMMANDS = [
+    ("heat3d-dota-maps", "heat3d_ext_dota", ["list", "level", "layouts", "catalog", "models"]),
+    ("heat3d-dota-replay", "heat3d_ext_dota.replay_cli", ["list", "convert"]),
+]
 
 
-def run(args):
+def run(module, args):
     env = dict(os.environ, HEAT3D_NO_UPDATE="1", COLUMNS="88", PYTHONIOENCODING="utf-8",
                PYTHONPATH=str(ROOT) + os.pathsep + os.environ.get("PYTHONPATH", ""))
-    r = subprocess.run([sys.executable, "-m", "heat3d_ext_dota"] + args, capture_output=True, text=True,
+    r = subprocess.run([sys.executable, "-m", module] + args, capture_output=True, text=True,
                        env=env, encoding="utf-8", cwd=ROOT)
     return (r.stdout or r.stderr).rstrip()
 
 
 def outputs():
     sys.path.insert(0, str(ROOT))
-    from heat3d_ext_dota import dota_map
+    from heat3d_ext_dota import dota_keep, dota_map, dota_replay as d
     buildings = ", ".join(f"`structure:{p}` ({c})" for c, p in dota_map.BUILDINGS.items())
+    cols = lambda names: ", ".join(f"`{c}`" for c in names)
     return ["### `.glb` parts", "",
             "`ground:terrain`, `structure:terrain`, `water:<surface>` (one per water surface of the collision mesh), "
             f"`structure:tree` ({dota_map.TREE}), and per building class: {buildings}.", "",
-            f"`asset.generator`: `{dota_map.GENERATOR}`.", ""]
+            f"`asset.generator`: `{dota_map.GENERATOR}`.", "",
+            "### `<match>.parquet`", "", cols(d.COLUMNS) + ".", "",
+            f"Footer `heat3d` hints: kind `{d.HINTS['kind']}`, axes {d.HINTS['axes']}.", "",
+            "### `<match>.units.parquet`", "", f"Footer kind `{d.UNIT_HINTS['kind']}`; extra columns "
+            + cols(d.UNIT_HINTS["columns"]["extra"]) + ".", "",
+            "### `<match>.combatlog.parquet`", "", cols(("time", *d.COMBAT_FIELDS)) + ".", "",
+            "### Kept whole", "", ", ".join(f"`<match>.{n}.parquet`" for n in dota_keep.SIDECARS) + ".", "",
+            "### `<match>.match.json`", "", "`format` `heat3d-dota-match`; `selfCheck.completeness` counts what was "
+            "read and kept, `selfCheck.crossCheck` the scoreboard against the game's own record.", ""]
 
 
 def build():
     out = ["---", "title: Command reference", "nav_order: 90", "---", "", "# Command reference", "",
            "Generated from the code by `tools/gen_docs_reference.py`: do not edit by hand.",
-           "The other pages explain each command step by step.", "",
-           f"## `{COMMAND}`", "", "```text", run(["--help"]), "```", ""]
-    for v in VERBS:
-        out += [f"## `{v}`", "", "```text", run([v, "--help"]), "```", ""]
+           "The other pages explain each command step by step. The standalone program `heat3d-dota` runs both "
+           "tools: `heat3d-dota heat3d-dota-maps <verb> ...`, `heat3d-dota heat3d-dota-replay <verb> ...`.", ""]
+    for command, module, verbs in COMMANDS:
+        out += [f"## `{command}`", "", "```text", run(module, ["--help"]), "```", ""]
+        for v in verbs:
+            out += [f"### `{command} {v}`", "", "```text", run(module, [v, "--help"]), "```", ""]
     out += ["## Output", ""]
     return "\n".join(out + outputs())
 

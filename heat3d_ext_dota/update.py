@@ -256,13 +256,15 @@ def _sync(src: Path, dst: Path) -> None:
 
 
 #: The standalone app's id (app/spec.py); its settings file holds "auto_update" and "skip_version".
-TOOL_ID = "heat3d-dota-maps"
+TOOL_ID = "heat3d-dota"
 
 
 def target():
     from .app import update as app_update
+    from .legacy import adopt_old_settings
 
-    return app_update.Target(REPO, TOOL_ID, "3DHeat Dota maps", installed_version(), apply_source=apply)
+    adopt_old_settings()  # the two programs this one was before, so their automatic updates carry over
+    return app_update.Target(REPO, TOOL_ID, "3DHeat Dota", installed_version(), apply_source=apply)
 
 
 def startup(tool: str, *, ask: bool | None = None) -> None:

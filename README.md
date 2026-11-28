@@ -1,16 +1,21 @@
-# 3DHeat Dota: the Dota 2 map as a 3D level
+# 3DHeat Dota: the Dota 2 map as a 3D level, and its replays as tables
 
-**What is it?** This tool turns the Dota 2 map, read from your own Dota 2
-install, into a 3D model you can fly over in the
-[3DHeat](https://github.com/Holdi601/3DHeat) viewer: the ground, the cliffs,
-the river, every tree and the buildings.
+**What is it?** One program for Dota 2 in [3DHeat](https://github.com/Holdi601/3DHeat). It turns the
+Dota 2 map, read from your own Dota 2 install, into a 3D model you can fly over in the viewer (the ground,
+the cliffs, the river, every tree and the buildings), and it reads Dota 2 replays (`.dem` files) into tables
+the viewer opens: every hero's path over the map, every kill, tower, ward, ping and order where it
+happened, and the whole match.
 
-**Why would I use it?** To see Dota 2 matches - the replay tables the
-[3DHeat Watcher](https://holdi601.github.io/3DHeat-Watcher/game-dota-replays.html)
-writes - on the game's own map in 3D, instead of a flat drawing.
+**Why would I use it?** To see a Dota 2 match - yours or any public one - as a heatmap and a replay on the
+game's own map in 3D: where a hero spent the game, where fights happened, where wards went.
 
-**Example:** `heat3d-dota-maps level -o levels/dota.glb` -> `levels/dota.glb`,
-in the units and axes of the Watcher's Dota tables.
+**Example:** `heat3d-dota-maps level -o levels/dota.glb` -> `levels/dota.glb`;
+`heat3d-dota-replay convert 7123456789.dem -o tables` -> `tables/7123456789.parquet` (the table to open in the
+viewer), `tables/7123456789.match.json` (the match) and the side tables.
+
+Since 0.5.0 the map and the replays are one program, `heat3d-dota` (before: `heat3d-dota-maps` here and
+`heat3d-dota-replay` in [3DHeat-Ext-DotaReplay](https://github.com/Holdi601/3DHeat-Ext-DotaReplay)). Both
+commands keep their names and work as before, and the program takes over the old programs' settings.
 
 **Documentation:** [holdi601.github.io/3DHeat-Ext-Dota](https://holdi601.github.io/3DHeat-Ext-Dota/), a page per
 command with step-by-step use and example output. Part of
@@ -19,20 +24,24 @@ command with step-by-step use and example output. Part of
 Each game reader is its own small project with its own licence file, releases
 and issue tracker, so it can be installed, updated, maintained - or withdrawn on
 a rights holder's request - on its own, without affecting the viewer or the
-other tools. The levels this tool writes stay on your machine.
+other tools. The levels and tables this tool writes stay on your machine.
 
 ## The standalone program
 
 No Python needed: download the file for your system (Windows, Linux incl. Steam Deck, macOS) from the
 [latest release](https://github.com/Holdi601/3DHeat-Ext-Dota/releases/latest), check it against `SHA256SUMS`,
-unpack it and start `heat3d-dota-maps`. Its window finds your Dota 2 install, says what is missing (the game,
-Source2Viewer-CLI - unzip it next to the program - and disk space), lists the maps that are new or changed since
-the last export and exports the ones you pick into the 3DHeat levels folder (`dota/<map>.glb` with its layouts),
-writes the catalogue and the model pack, and asks before it updates itself. `heat3d-dota-maps --help` lists its
-commands (every command below runs through it too). The 3DHeat app's Extractors panel can install and update it
-for you. See the [documentation](https://holdi601.github.io/3DHeat-Ext-Dota/#the-standalone-program-no-python-needed).
+unpack it and start `heat3d-dota`. Its window finds your Dota 2 install and its replays folder, says what is
+missing (the game, Source2Viewer-CLI for the maps - unzip it next to the program - and disk space), lists the
+maps that are new or changed since the last export and exports the ones you pick into the 3DHeat levels folder
+(`dota/<map>.glb` with its layouts), writes the catalogue and the model pack, converts a folder of replays, and
+asks before it updates itself. `heat3d-dota --help` lists its commands; every command below runs through it
+too (`heat3d-dota heat3d-dota-maps level -o dota.glb`, `heat3d-dota heat3d-dota-replay convert <replays> -o
+<folder>`). The 3DHeat app's Extractors panel can install and update it for you. See the
+[documentation](https://holdi601.github.io/3DHeat-Ext-Dota/#the-standalone-program-no-python-needed).
 
-The window walks through four steps (find the game, choose, work, done) in the 3DHeat look, dark or light. On Windows the program opens only its window, with no console window; in a terminal it prints as usual, and `heat3d-dota-maps-cli.cmd` in the same folder makes the terminal wait for it and pass on its exit code.
+The window walks through four steps (find the game, choose, work, done) in the 3DHeat look, dark or light. On Windows the program opens only its window, with no console window; in a terminal it prints as usual, and `heat3d-dota-cli.cmd` in the same folder makes the terminal wait for it and pass on its exit code.
+
+Replays from the command line: `heat3d-dota convert <replay>... -o <folder> [--progress-json]` converts them (one JSON line per replay with `--progress-json`), and `heat3d-dota info <replay> --json` prints what a replay says about its match (map, mode, date, length, players, teams, result, game version), read from its header without converting it. The 3DHeat Library uses both.
 
 ## Quick start for new users
 
@@ -43,10 +52,11 @@ Steam, and Source2Viewer's command line (free): from its
 download the **CLI** build for Windows and unzip `Source2Viewer-CLI.exe` into
 the folder you will run the commands in. No Git is needed.
 
-1. Install the tool (one line, in PowerShell or a command prompt):
+1. Install the tool (one line, in PowerShell or a command prompt; it also
+   installs gem-dota, the replay parser it reads replays with):
 
    ```bash
-   python -m pip install https://github.com/Holdi601/3DHeat-Ext-Dota/archive/refs/tags/v0.2.0.zip
+   python -m pip install https://github.com/Holdi601/3DHeat-Ext-Dota/archive/refs/tags/v0.5.0.zip
    ```
 
 2. In the folder with `Source2Viewer-CLI.exe`, check that everything is found,
@@ -70,6 +80,23 @@ the folder you will run the commands in. No Git is needed.
    3D model...** and pick the `.glb`. The viewer keeps it in its level library,
    and its **Dota 2 map** button loads it under a Dota table from then on.
 
+### Replays
+
+Dota 2 replays: in Dota 2, open a match's details and click **Download replay**; it lands in
+`...\steamapps\common\dota 2 beta\game\dota\replays\<match id>.dem`, where the tool finds it by itself.
+
+```bash
+heat3d-dota-replay list
+heat3d-dota-replay convert -o tables
+heat3d-dota-replay convert 7123456789.dem -o tables
+```
+
+The output lands in the `-o` folder, per replay named by its match id: `tables\<match>.parquet` (the table to
+open), `tables\<match>.match.json` (the match, players, draft, chat) and side tables (`.units`, `.combatlog`,
+`.packets`, `.entities`, `.strings.parquet`). A long match takes a minute or two and about a gigabyte of
+memory. In the viewer, **Source -> Files...**, pick `<match>.parquet` (or drop it on the Source panel) and
+click **Load file**; the **Dota 2 map** button loads the level under it.
+
 When a new release is out, the tool says so when it starts and offers to
 update itself (`python -m heat3d_ext_dota.update` does the same).
 
@@ -88,13 +115,17 @@ New to the command line? Read [Before you start](https://holdi601.github.io/3DHe
 4. Install the command and check that everything is found:
 
 ```bash
-python -m pip install -e .        # installs the heat3d-dota-maps command
+python -m pip install -e .        # installs heat3d-dota, heat3d-dota-maps, heat3d-dota-replay and gem-dota
 heat3d-dota-maps list             # where Dota 2 and Source2Viewer are, the maps installed
+heat3d-dota-replay list           # where Dota 2 saves replays, and the ones there
 ```
 
-You should see `Dota 2 at ...`, a line per map, and `Source2Viewer CLI at ...`.
+You should see `Dota 2 at ...`, a line per map, and `Source2Viewer CLI at ...`;
+then the replays folder of your Dota 2 install and a line per replay.
 
 ## Commands
+
+### The map: `heat3d-dota-maps`
 
 | Command | Does | Page |
 |---|---|---|
@@ -117,7 +148,32 @@ Exit status: 0 done; 1 reading failed; 2 Dota 2, the map or Source2Viewer not
 found (the message says which, and what to do). Every option, as the program
 prints it: [Command reference](https://holdi601.github.io/3DHeat-Ext-Dota/cli-reference.html).
 
+### Replays: `heat3d-dota-replay`
+
+| Command | Does | Page |
+|---|---|---|
+| `list [--game FOLDER]` | where Dota 2 saves replays (`<Dota>/game/dota/replays`), and the replays there | [list](https://holdi601.github.io/3DHeat-Ext-Dota/replay-list.html) |
+| `convert [REPLAY or FOLDER ...] -o OUT` | each replay as 3DHeat tables in `OUT`; without a replay, every one in Dota's replays folder | [convert](https://holdi601.github.io/3DHeat-Ext-Dota/convert.html) |
+
+```bash
+heat3d-dota-replay convert 7123456789.dem -o tables     # one replay
+heat3d-dota-replay convert -o tables                    # every replay Dota 2 saved
+```
+
+| `convert` option | Does |
+|---|---|
+| `-o`, `--out FOLDER` | the folder to write to (required) |
+| `--game FOLDER` | the `dota 2 beta` folder, when Dota 2 is in no Steam library (also for `list`) |
+| `--hz N` | hero samples a second (default 7.5: every fourth tick) |
+
+Exit status: 0 done; 1 a replay could not be read to the end or failed; 2
+nothing to read - no replay found, a file that is not a Dota 2 replay, or
+gem-dota not installed (the message says which, and what to do). Every option,
+as the program prints it: [Command reference](https://holdi601.github.io/3DHeat-Ext-Dota/cli-reference.html).
+
 ## What comes out, and loading it
+
+### The map
 
 One glTF binary: a node per part, named `ground:terrain`, `structure:terrain`
 (cliffs), `water:<surface>`, `structure:tree` and `structure:<building kind>`,
@@ -130,12 +186,36 @@ viewer recognises the map by its parts, keeps it in its level library, and its
 The 3DHeat Watcher's `dota-map` command runs this tool when it is installed,
 so `python -m heat3d_watch dota-map -o dota.glb` does the same.
 
+### Replays
+
+Per replay, named by its match id: `<match>.parquet`, every hero 7.5 times a
+second (position, height, health, level, facing, mana, experience, items, the
+player's cursor) and every event where it happened - kills, deaths, towers,
+barracks, Roshan, Tormentors, wards, combat log entries about heroes, map
+pings, map drawings and orders; `<match>.units.parquet`, every other unit once
+a second; `<match>.combatlog.parquet`, the whole combat log;
+`<match>.match.json`, the match, the players, the draft, the chat and the
+game's own end-of-match record; and everything else the replay holds, kept
+whole: `<match>.packets.parquet`, `<match>.entities.parquet`,
+`<match>.strings.parquet`. Positions are Dota's world units, x east, y north, z
+up. Open `<match>.parquet` in the viewer (**Files…** or drag and drop): its
+footer tells the viewer the axes, units and columns, so nothing needs mapping.
+The side tables open the same way when picked on their own. [The tables, column by column](https://holdi601.github.io/3DHeat-Ext-Dota/convert.html).
+
+The 3DHeat Watcher runs this tool on each replay Dota 2 saves while it watches,
+and on request (`python -m heat3d_watch replays dota-replays`); its
+`dota-replay <match id> --convert` downloads a public match's replay and
+converts it with this tool.
+
 ## Terms
 
 3DHeat Dota is not affiliated with or endorsed by Valve. Dota 2 and related
 names and trademarks belong to their owners. Nothing of the game is in this
-repository or downloaded by it; the map comes out of your own install, and the
-level it writes stays on your machine ([Terms and
+repository or downloaded by it; the map comes out of your own install, the
+replays are files on your machine, and the levels and tables it writes stay
+there. The tool talks to no server but GitHub, to look for updates. Valve's
+replays are not encrypted; the reading is done by gem-dota (MIT), a published
+parser ([Terms and
 licence](https://holdi601.github.io/3DHeat-Ext-Dota/terms.html)).
 
 Rights holders: open an issue at
@@ -149,7 +229,7 @@ python -m pip install -e .[test]
 python -m pytest
 ```
 
-On made-up data only, with Source2Viewer played by a stand-in.
+On made-up data only, with Source2Viewer played by a stand-in; no replay is part of this repository.
 
 ## Licence
 

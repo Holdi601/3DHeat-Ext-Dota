@@ -15,6 +15,13 @@ dist/
 .claude/
 *.jsonl
 
+# Replays and the tables made from them are the user's own, never part of this repository.
+*.dem
+*.dem.bz2
+*.dem.part
+*.parquet
+*.match.json
+
 # Source2Viewer is the user's own download, never part of this repository.
 *.exe
 *.dll

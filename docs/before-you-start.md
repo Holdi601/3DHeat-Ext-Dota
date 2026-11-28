@@ -31,7 +31,7 @@ Open its [releases page](https://github.com/ValveResourceFormat/ValveResourceFor
 download the **CLI** build for your system and unzip `Source2Viewer-CLI.exe`
 (on macOS and Linux `Source2Viewer-CLI`) into the folder from step 2. That is
 enough: the tool looks there. [Finding things: list](list.md) says where else
-it looks.
+it looks. Only the maps need it: for replays alone, skip this step.
 
 ## 4. Open a terminal in that folder
 
@@ -53,7 +53,8 @@ Type this and press Enter:
 python -m pip install -e .
 ```
 
-You should see, at the end: `Successfully installed heat3d-ext-dota-...`.
+You should see, at the end: `Successfully installed heat3d-ext-dota-...` (pip also
+installs gem-dota, the replay parser, and what it needs).
 
 ## 6. Run it
 
@@ -70,7 +71,15 @@ Dota 2 at C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta\game\dota
 Source2Viewer CLI at C:\Tools\3DHeat-Ext-Dota\Source2Viewer-CLI.exe
 ```
 
-Next: [Building a level: level](level.md).
+For replays:
+
+```bash
+heat3d-dota-replay list
+```
+
+prints the folder Dota 2 saves replays in and a line per replay there.
+
+Next: [Building a level: level](level.md), or for replays [Converting: convert](convert.md).
 
 ## How to read the commands on these pages
 
@@ -87,8 +96,10 @@ Next: [Building a level: level](level.md).
 |---|---|
 | `'python' is not recognized` | Python is not installed, or the PATH box was not ticked: install it again and tick it (or type `py` instead of `python`). |
 | `'heat3d-dota-maps' is not recognized` | Run step 5 again in the tool's folder, or type `python -m heat3d_ext_dota` instead of `heat3d-dota-maps`: it does the same. |
+| `'heat3d-dota-replay' is not recognized` | The same: run step 5 again, or type `python -m heat3d_ext_dota.replay_cli` instead. |
 | `No module named heat3d_ext_dota` | You are not in the tool's folder, or step 5 failed: `cd` there and run step 5. |
 | `Dota 2 not found in any Steam library` | Install Dota 2 through Steam, or give its folder: `--game "D:\Games\Steam\steamapps\common\dota 2 beta"`. |
+| `pip install gem-dota` | gem-dota, the replay parser, is missing: run step 5 again. |
 | `Source2Viewer-CLI not found` | Do step 3, or give its path: `--source2viewer <path to Source2Viewer-CLI.exe>`. |
 | anything else | Read the last line of the message, then open an issue on GitHub with it. |
 

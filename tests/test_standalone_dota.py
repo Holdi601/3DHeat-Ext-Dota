@@ -134,10 +134,19 @@ def test_catalogue_items_from_the_package(tmp_path):
                                                "npc_dota_creep_badguys_melee"}
 
 
-def test_tasks_and_tools():
+def test_tasks_and_tools(tmp_path):
+    assert S.SPEC.id == "heat3d-dota" and S.SPEC.repo == "Holdi601/3DHeat-Ext-Dota"
     assert S.SPEC.version == (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
-    assert [t.id for t in S.SPEC.tasks] == ["catalog", "models"]
+    assert [t.id for t in S.SPEC.tasks] == ["catalog", "models", "replays"]
+    # The two programs' command-line tools keep their names.
+    assert set(S.SPEC.tools) == {"heat3d-dota-maps", "heat3d-dota-replay"}
     assert entry.run_tool(S.SPEC, "heat3d-dota-maps", ["--help"]) == 0
+    assert entry.run_tool(S.SPEC, "heat3d-dota-replay", ["--help"]) == 0
+    t = S.SPEC.tasks[2]
+    assert t.argv({"src": "in", "out": "o"}, tmp_path) == ["heat3d-dota-replay", "convert", "in", "-o", "o"]
+    assert t.inputs[1].default(tmp_path).endswith(str(Path("matches") / "dota"))
+    assert S.SPEC.replays.convert(Path("1.dem"), Path("o")) == ["heat3d-dota-replay", "convert", "1.dem", "-o", "o"]
+
 
 
 def test_status_lists_the_new_items(tmp_path, capsys):
@@ -156,3 +165,44 @@ def test_status_lists_the_new_items(tmp_path, capsys):
     game = json.loads(capsys.readouterr().out)["games"][0]
     assert {c["id"]: c["state"] for c in game["content"]} == {"catalog": "outdated", "models": "new"}
     assert game["items"]["new"] == {"ability": ["axe_berserkers_call", "creep_slam"]}
+
+def test_maps_output_unchanged():
+    """Levels extracted by heat3d-dota-maps 0.2.0 - 0.4.0 stay current: same folder, outputs and output version."""
+    g = S.SPEC.games[0]
+    assert (g.key, g.subdir, g.output_version) == ("dota", "dota", "0.2.0")
+    assert S.SPEC.has_maps() and S.SPEC.replays.extensions == (".dem",)
+
+
+def test_replays_folder(tmp_path, monkeypatch):
+    root = install(tmp_path)
+    (root / "game" / "dota" / "replays").mkdir()
+    monkeypatch.setattr(S, "game_folders", lambda spec: {"dota": root})
+    assert S._replays(tmp_path / "levels") == str(root / "game" / "dota" / "replays")
+
+
+def test_old_settings_carry_over(tmp_path):
+    """The window's choices in heat3d-dota-maps and heat3d-dota-replay become heat3d-dota's, once."""
+    from heat3d_ext_dota import legacy
+    from heat3d_ext_dota.app import paths, spec as app_spec
+
+    app_spec.save_settings("heat3d-dota-maps", {"games": {"dota": "D:/maps-choice"}, "skip_version": "0.5.0",
+                                                "tasks": {"models": {}}, "theme": "dark"})
+    app_spec.save_settings("heat3d-dota-replay", {"games": {"dota": "D:/replay-choice"}, "auto_update": True,
+                                                  "skip_version": "0.9.0", "tasks": {"replays": {"src": "R", "out": "O"}}})
+    assert legacy.adopt_old_settings()
+    got = app_spec.load_settings("heat3d-dota")
+    assert got == {"games": {"dota": "D:/maps-choice"}, "skip_version": "0.5.0", "theme": "dark", "auto_update": True,
+                   "tasks": {"models": {}, "replays": {"src": "R", "out": "O"}}}
+    # Once only: the new program's own settings are never overwritten, and the old files stay.
+    app_spec.save_settings("heat3d-dota", {"theme": "light"})
+    assert not legacy.adopt_old_settings()
+    assert app_spec.load_settings("heat3d-dota") == {"theme": "light"}
+    assert paths.settings_file("heat3d-dota-maps").is_file() and paths.settings_file("heat3d-dota-replay").is_file()
+
+
+def test_no_old_settings_writes_nothing(tmp_path):
+    from heat3d_ext_dota import legacy
+    from heat3d_ext_dota.app import paths
+
+    assert not legacy.adopt_old_settings()
+    assert not paths.settings_file("heat3d-dota").exists()

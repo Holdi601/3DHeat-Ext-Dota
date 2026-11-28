@@ -5,19 +5,25 @@ nav_order: 1
 
 # 3DHeat Dota
 
-**What is it?** This tool turns the Dota 2 map, read from **your own install**,
-into a 3D level - a model of the map you can fly over - for the
-[3DHeat](https://github.com/Holdi601/3DHeat) viewer
-([documentation](https://holdi601.github.io/3DHeat/)): the ground, the cliffs,
-the river, every tree and the buildings.
+**What is it?** One program for Dota 2 in the [3DHeat](https://github.com/Holdi601/3DHeat) viewer
+([documentation](https://holdi601.github.io/3DHeat/)). It turns the Dota 2 map, read from **your own
+install**, into a 3D level - a model of the map you can fly over: the ground, the cliffs, the river,
+every tree and the buildings. And it reads Dota 2 replays (`.dem` files) into tables: every hero's
+path over the map, every kill, tower, ward, ping and order where it happened, and the whole match.
 
-**Why would I use it?** To see Dota 2 matches - the replay tables the
-[3DHeat Watcher](https://holdi601.github.io/3DHeat-Watcher/game-dota-replays.html)
-writes - on the game's own map in 3D, instead of a flat drawing.
+**Why would I use it?** To see a Dota 2 match - yours or any public one - as a
+heatmap and a replay on the game's own map in 3D, instead of a flat drawing:
+where a hero spent the game, where the fights were, where the wards went.
 
 **Example:** `heat3d-dota-maps level -o levels/dota.glb` -> `levels/dota.glb`,
-in the units and axes of the Watcher's Dota tables: no placing or scaling in
-the viewer.
+in the units and axes of the Dota tables: no placing or scaling in the viewer.
+`heat3d-dota-replay convert 7123456789.dem -o tables` -> `tables/7123456789.parquet`,
+the table to open in the viewer, with the match and the side tables beside it.
+
+**One program since 0.5.0:** the map and the replays are one program, `heat3d-dota`. Before, they
+were two: `heat3d-dota-maps` here and `heat3d-dota-replay` in
+[3DHeat-Ext-DotaReplay](https://github.com/Holdi601/3DHeat-Ext-DotaReplay). Both commands keep their
+names and work as before, and the program takes over the settings of the two.
 
 **Its own project:** Each game reader is its own small project with its own
 licence file, releases and issue tracker, so it can be installed, updated,
@@ -27,12 +33,12 @@ affecting the viewer or the other tools.
 ## The standalone program (no Python needed)
 
 Each [release](https://github.com/Holdi601/3DHeat-Ext-Dota/releases/latest)
-has a ready-to-run program for Windows (`heat3d-dota-maps-<version>-windows-x64.zip`),
+has a ready-to-run program for Windows (`heat3d-dota-<version>-windows-x64.zip`),
 Linux (`...-linux-x64.tar.gz`, also for Steam Deck) and macOS (`...-macos-arm64.tar.gz`),
 with a `SHA256SUMS` file to check the download. Unpack it anywhere and start
-`heat3d-dota-maps` (on macOS the first start may need *Open* from the
+`heat3d-dota` (on macOS the first start may need *Open* from the
 right-click menu, as the program is not notarised). Unzip Source2Viewer's CLI
-build for your system next to it.
+build for your system next to it (the maps need it; the replays do not).
 
 Started without arguments it opens a window that:
 
@@ -45,16 +51,22 @@ Started without arguments it opens a window that:
   `%LOCALAPPDATA%\3DHeat\levels` on Windows and `~/.local/share/3dheat/levels`
   elsewhere), as `dota/<map>.glb` with `dota/<map>.layouts.json` beside it;
 - writes the catalogue and the model pack;
+- converts a folder of replays - by default the game's own replays folder
+  (`game/dota/replays` in the install) - into a folder of matches (by default
+  `%LOCALAPPDATA%\3DHeat\matches\dota` on Windows and
+  `~/.local/share/3dheat/matches/dota` elsewhere);
 - checks for updates and asks before installing one, unless you tick
   *Update automatically*.
 
-The same program runs every command below: `heat3d-dota-maps heat3d-dota-maps list`,
-or shorter `heat3d-dota-maps list`. For scripts: `heat3d-dota-maps status --json`
-reports the maps' state, `heat3d-dota-maps extract --new` exports only the new
-and `heat3d-dota-maps --check --json` what is found and missing.
+The same program runs every command below: `heat3d-dota heat3d-dota-maps list`
+(or shorter `heat3d-dota list`), `heat3d-dota heat3d-dota-replay convert <replays> -o <folder>`.
+For scripts: `heat3d-dota status --json` reports the maps' state, `heat3d-dota extract --new`
+exports only the new and `heat3d-dota --check --json` what is found and missing.
 The 3DHeat app's Extractors panel installs, updates and starts it for you.
 
-The window walks through four steps (find the game, choose, work, done) in the 3DHeat look, dark or light. On Windows the program opens only its window, with no console window; in a terminal it prints as usual, and `heat3d-dota-maps-cli.cmd` in the same folder makes the terminal wait for it and pass on its exit code.
+The window walks through four steps (find the game, choose, work, done) in the 3DHeat look, dark or light. On Windows the program opens only its window, with no console window; in a terminal it prints as usual, and `heat3d-dota-cli.cmd` in the same folder makes the terminal wait for it and pass on its exit code.
+
+Replays from the command line: `heat3d-dota convert <replay>... -o <folder> [--progress-json]` converts them (one JSON line per replay with `--progress-json`), and `heat3d-dota info <replay> --json` prints what a replay says about its match (map, mode, date, length, players, teams, result, game version), read from its header without converting it. The 3DHeat Library uses both.
 
 ## Quick start
 
@@ -66,11 +78,13 @@ and unzip `Source2Viewer-CLI.exe` into the folder you run the commands in. No
 Git is needed. New to the command line? Read [Before you start](before-you-start.md) first.
 
 ```bash
-python -m pip install https://github.com/Holdi601/3DHeat-Ext-Dota/archive/refs/tags/v0.2.0.zip
+python -m pip install https://github.com/Holdi601/3DHeat-Ext-Dota/archive/refs/tags/v0.5.0.zip
 heat3d-dota-maps list                       # where Dota 2 and Source2Viewer are, the maps installed
 heat3d-dota-maps level -o levels\dota.glb   # the normal map as a level
 heat3d-dota-maps catalog                    # heroes, units, items (see Catalogue and models)
 heat3d-dota-maps models                     # hero and unit models for the viewer
+heat3d-dota-replay list                     # where Dota 2 saves replays, the ones there
+heat3d-dota-replay convert -o tables        # every replay there, as tables
 ```
 
 Dota 2 is found in your Steam libraries by itself (else
@@ -89,6 +103,18 @@ it in its level library, and its **Dota 2 map** button loads it under a Dota
 table from then on ([Building a level](level.md#loading-it-in-the-viewer)). The
 level stays on your machine.
 
+### Replays
+
+pip also installs gem-dota, the replay parser the tool reads replays with. To get a replay: in Dota 2,
+open a match's details and click **Download replay**; it lands in Dota's replays folder
+(`...\dota 2 beta\game\dota\replays`), where the tool finds it by itself. `heat3d-dota-replay list` prints
+that folder and a line per replay; `convert` writes, per replay named by its match id,
+`tables\<match>.parquet` (the table to open), `tables\<match>.match.json` and the side tables
+([Converting](convert.md)). A long match takes a minute or two and about a gigabyte of memory.
+In the viewer: **Source -> Files...**, pick the file (or drop it on the Source panel) and click
+**Load file** ([Converting](convert.md#loading-it-in-the-viewer)); the **Dota 2 map** button puts the
+level under it.
+
 When a new release is out, the tool says so when it starts and offers to
 update itself (`python -m heat3d_ext_dota.update` does the same).
 
@@ -99,7 +125,10 @@ update itself (`python -m heat3d_ext_dota.update` does the same).
 | [Before you start](before-you-start.md) | Python, Source2Viewer, a terminal, a first run |
 | [Finding things: list](list.md) | where Dota 2 and Source2Viewer's CLI are found, what `list` prints |
 | [Building a level: level](level.md) | every option, how the level is made, its parts, how it was checked |
-| [Terms and licence](terms.md) | Valve's map, Source2Viewer's licence, this tool as its own project |
+| [Catalogue and models](catalog-models.md) | heroes, units and items; the local model pack |
+| [Finding replays: list](replay-list.md) | where Dota 2 saves replays, getting one, what `heat3d-dota-replay list` prints |
+| [Converting: convert](convert.md) | every option, the tables column by column, loading them, how it was checked |
+| [Terms and licence](terms.md) | Valve's map and replays, Source2Viewer's and gem-dota's licences, this tool as its own project |
 | [Command reference](cli-reference.md) | every option, generated from the code |
 | [Maintaining these docs](maintaining.md) | the release checklist |
 
@@ -107,8 +136,8 @@ update itself (`python -m heat3d_ext_dota.update` does the same).
 
 - The 3DHeat viewer: [github.com/Holdi601/3DHeat](https://github.com/Holdi601/3DHeat),
   documentation at [holdi601.github.io/3DHeat](https://holdi601.github.io/3DHeat/).
-- The Dota 2 replay tables these levels sit under: the
-  [3DHeat Watcher](https://holdi601.github.io/3DHeat-Watcher/game-dota-replays.html).
+- The 3DHeat Watcher runs this tool on every replay Dota 2 saves, and downloads
+  public matches' replays by id: [Dota 2 replays in the Watcher](https://holdi601.github.io/3DHeat-Watcher/game-dota-replays.html).
 - Counter-Strike 2 maps through the same Source2Viewer CLI:
   [3DHeat CS2](https://holdi601.github.io/3DHeat-CS2/).
 
@@ -128,8 +157,7 @@ update itself (`python -m heat3d_ext_dota.update` does the same).
 | Ext-Squad | Squad server demos | [3DHeat-Ext-Squad](https://github.com/Holdi601/3DHeat-Ext-Squad) | [docs](https://holdi601.github.io/3DHeat-Ext-Squad/) |
 | Ext-DCS | DCS World maps as 3D levels | [3DHeat-Ext-DCS](https://github.com/Holdi601/3DHeat-Ext-DCS) | [docs](https://holdi601.github.io/3DHeat-Ext-DCS/) |
 | Ext-IL2 | IL-2 Sturmovik maps as 3D levels | [3DHeat-Ext-IL2](https://github.com/Holdi601/3DHeat-Ext-IL2) | [docs](https://holdi601.github.io/3DHeat-Ext-IL2/) |
-| Ext-Dota | the Dota 2 map as a 3D level | [3DHeat-Ext-Dota](https://github.com/Holdi601/3DHeat-Ext-Dota) | [docs](https://holdi601.github.io/3DHeat-Ext-Dota/) |
-| Ext-DotaReplay | Dota 2 replays | [3DHeat-Ext-DotaReplay](https://github.com/Holdi601/3DHeat-Ext-DotaReplay) | [docs](https://holdi601.github.io/3DHeat-Ext-DotaReplay/) |
+| Ext-Dota | the Dota 2 map as a 3D level, and Dota 2 replays | [3DHeat-Ext-Dota](https://github.com/Holdi601/3DHeat-Ext-Dota) | [docs](https://holdi601.github.io/3DHeat-Ext-Dota/) |
 | Ext-Riot | League of Legends and VALORANT replays (what they carry unencrypted) | [3DHeat-Ext-Riot](https://github.com/Holdi601/3DHeat-Ext-Riot) | [docs](https://holdi601.github.io/3DHeat-Ext-Riot/) |
 | Ext-Forza | Forza courses, races and cars from your own install | [3DHeat-Ext-Forza](https://github.com/Holdi601/3DHeat-Ext-Forza) | [docs](https://holdi601.github.io/3DHeat-Ext-Forza/) |
 | Ext-Battlefield | Battlefield levels (Frostbite) as 3D levels | [3DHeat-Ext-Battlefield](https://github.com/Holdi601/3DHeat-Ext-Battlefield) | [docs](https://holdi601.github.io/3DHeat-Ext-Battlefield/) |

@@ -2,7 +2,10 @@
 The standalone app's description of this tool (app/spec.py): the Dota 2
 install it reads, Source2Viewer-CLI as the check before a map can be exported,
 the install's maps (new ones after a game update are found by app/manifest.py),
-and the catalogue and the model pack as tasks.
+the catalogue, the model pack and the replay conversion as tasks, and the
+replays (`convert`, `info`). One program, `heat3d-dota`, for all of it; its
+two command-line tools keep the names they had as two programs
+(`heat3d-dota-maps`, `heat3d-dota-replay`).
 `python -m heat3d_ext_dota.standalone_spec` runs the app from a checkout; the
 release executables run the same.
 """
@@ -14,7 +17,8 @@ from pathlib import Path
 
 from . import __version__
 from .app import paths
-from .app.spec import Check, GameSpec, MapSource, Spec, Task, game_folders
+from .app.spec import Check, GameSpec, Input, MapSource, Replays, Spec, Task, game_folders
+from .legacy import adopt_old_settings
 
 #: The install's folder name in a Steam library.
 STEAM_FOLDER = "dota 2 beta"
@@ -161,19 +165,33 @@ def _checks(found: dict, levels: Path) -> list[Check]:
     return [Check("source2viewer", "Source2Viewer-CLI (reads the maps of your own Dota 2 install)", ok, detail)]
 
 
+def _replays(levels: Path) -> str:
+    """Where the game saves the replays a player downloads: `game/dota/replays` in the install."""
+    game = game_folders(SPEC).get("dota")
+    folder = game / "game" / "dota" / "replays" if game else None
+    return str(folder) if folder and folder.is_dir() else ""
+
+
+def _replay_info(path: Path) -> dict:
+    """`info <replay> --json`: the header only (replay_info.py)."""
+    from .replay_info import info
+
+    return info(path)
+
+
 def _game_args() -> list[str]:
     game = game_folders(SPEC).get("dota")
     return ["--game", str(game)] if game else []
 
 
 SPEC = Spec(
-    id="heat3d-dota-maps",
-    name="3DHeat Dota maps",
+    id="heat3d-dota",
+    name="3DHeat Dota",
     repo="Holdi601/3DHeat-Ext-Dota",
     version=__version__,
-    tools={"heat3d-dota-maps": "heat3d_ext_dota.cli:main"},
+    tools={"heat3d-dota-maps": "heat3d_ext_dota.cli:main", "heat3d-dota-replay": "heat3d_ext_dota.replay_cli:main"},
     default_tool="heat3d-dota-maps",
-    description="Dota 2's map from your own install as a 3DHeat level",
+    description="Dota 2's map from your own install as a 3DHeat level, and its replays (.dem) as 3DHeat tables",
     module="heat3d_ext_dota.standalone_spec",
     games=[GameSpec(
         key="dota", label="Dota 2", find=_find, subdir="dota", build=_build,
@@ -196,13 +214,31 @@ SPEC = Spec(
             lambda v, levels: ["heat3d-dota-maps", "models", *_game_args()],
             help="a model pack in the levels folder, from your install; it stays on this machine",
         ),
+        Task(
+            "replays", "Convert replays",
+            [Input("src", "Folder with .dem replays", "folder", default=_replays),
+             Input("out", "Where the matches go", "folder", default=lambda levels: str(paths.data_dir() / "matches" / "dota"))],
+            lambda v, levels: ["heat3d-dota-replay", "convert", v["src"], "-o", v["out"]],
+            help="each replay becomes the tables of one match the viewer opens",
+        ),
     ],
     min_free_gb=2.0,
+    replays=Replays("dota", (".dem",), lambda r, out: ["heat3d-dota-replay", "convert", str(r), "-o", str(out)],
+                    info=_replay_info),
     notice="Not affiliated with or endorsed by Valve Corporation.",
 )
 
-if __name__ == "__main__":
-    from . import update
-    from .app.entry import main
+# Settings of the two programs this one was before (the install folder chosen, automatic updates, the look).
+adopt_old_settings()
 
-    raise SystemExit(main(SPEC, apply_source=update.apply))
+
+def main(argv: list[str] | None = None) -> int:
+    """`heat3d-dota` (pip's entry point): the window without arguments, else the command line (app/entry.py)."""
+    from . import update
+    from .app.entry import main as app_main
+
+    return app_main(SPEC, argv, apply_source=update.apply)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

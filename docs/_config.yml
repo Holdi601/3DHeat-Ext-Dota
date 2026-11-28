@@ -1,5 +1,5 @@
 title: 3DHeat Dota
-description: Dota 2's map from your own install into a 3D level for the 3DHeat viewer.
+description: Dota 2's map from your own install as a 3D level, and Dota 2 replays as tables, for the 3DHeat viewer.
 remote_theme: just-the-docs/just-the-docs@v0.10.0
 plugins:
   - jekyll-remote-theme

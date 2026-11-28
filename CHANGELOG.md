@@ -2,6 +2,22 @@
 
 ## 0.5.0
 
+Map and replays in one program, heat3d-dota (was heat3d-dota-maps and 3DHeat-Ext-DotaReplay).
+
+- One standalone program, `heat3d-dota` (release files `heat3d-dota-<version>-<platform>.zip|tar.gz`, with
+  `heat3d-dota/heat3d-dota[.exe]` inside): the map, its layouts, the catalogue and the model pack as before,
+  and the replays of 3DHeat-Ext-DotaReplay 0.3.0 - `heat3d-dota convert <replay>... -o <folder>`,
+  `heat3d-dota info <replay> --json`, and a "Convert replays" job in the window.
+- The commands keep their names: `heat3d-dota-maps` and `heat3d-dota-replay` (pip installs both, and
+  `heat3d-dota`; the standalone program runs them as `heat3d-dota heat3d-dota-maps ...`,
+  `heat3d-dota heat3d-dota-replay ...`). Their options and outputs are unchanged: maps exported by an
+  earlier version stay up to date, converted matches stay valid.
+- The settings of the two old programs (the Dota 2 folder chosen, the jobs' folders, automatic updates, the
+  look) are taken over once, when `heat3d-dota` has none of its own yet; the old files stay.
+- `plugin.json` at the top of the repository and in each release file, with the program's icon
+  (`icon-64.png`): what 3DHeat's manager reads to know what the program does and how to call it.
+- Docs: one site for both - the replays' pages (Finding replays, Converting) beside the map's, the home,
+  terms and first-run pages for both, the command reference for both commands.
 - New content is noticed, not only new maps: the catalogue and the model pack are content entries of the
   install (`status --json` lists them with their state), and the catalogue's items the install holds are
   compared with the ones already written, so a game update that brings a hero, item or ability says so.
