@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- Every replay row says which side of the map its team plays (`mapSide` 1 for Radiant, 2 for Dire,
+  `mapSideFrom` `declared`): the same team assignment in Excel, Python or 3DHeat.
+- Both replay tables, the heroes' and the units', carry the two columns; rows of no team (neutral creeps)
+  get `mapSide` 0 and `unknown`. The team column stays as it was. The rule is the one every 3DHeat replay
+  reader uses ([map sides](https://github.com/Holdi601/3DHeat/blob/main/docs/map-side.md)).
+- The match document's `selfCheck.mapSide`: rows per side and the teams on each side, per table.
+
 ## 0.5.0
 
 Map and replays in one program, heat3d-dota (was heat3d-dota-maps and 3DHeat-Ext-DotaReplay).

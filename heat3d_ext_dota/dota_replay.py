@@ -866,6 +866,9 @@ def place(replay: Replay) -> None:
             e.z = s.z
 
 
+#: The map side columns after the rest (`mapside`): Radiant 1, Dire 2, as the team states it.
+MAP_SIDE_COLUMNS = ("mapSide", "mapSideFrom")
+
 #: How the viewer should read the table (the `heat3d` key in the Parquet footer).
 HINTS = {
     "version": 1,
@@ -887,7 +890,8 @@ HINTS = {
         "dirX": "dirX",
         "dirY": "dirY",
         "dirZ": "dirZ",
-        "extra": ["event", "hero", "other", "health", "level", "match", "value", "text", "mana", "items"],
+        "extra": ["event", "hero", "other", "health", "level", "match", "value", "text", "mana", "items",
+                  *MAP_SIDE_COLUMNS],
     },
 }
 
@@ -987,8 +991,11 @@ def table(replay: Replay) -> Any:
         "dirZ": floats("dirZ", pa.float32()),
         **{k: (text(k) if k == "items" else floats(k, pa.float32())) for k in STATE_COLUMNS},
     }
+    from . import mapside
+
     hints = dict(HINTS, hz=replay.hz)
-    return pa.table(columns).replace_schema_metadata({"heat3d": json.dumps(hints)})
+    t = mapside.add_to_table(pa.table(columns), hints, declared="team")
+    return t.replace_schema_metadata({"heat3d": json.dumps(hints)})
 
 
 #: How the viewer should read the units' table: one track per unit, `unit` naming it.
@@ -996,7 +1003,7 @@ UNIT_HINTS = {
     **HINTS,
     "kind": "dota2-replay-units",
     "columns": {**HINTS["columns"], "personId": "unit", "sessionId": "match",
-                "extra": ["name", "class", "team", "health", "owner", "match"]},
+                "extra": ["name", "class", "team", "health", "owner", "match", *MAP_SIDE_COLUMNS]},
 }
 
 
@@ -1034,7 +1041,10 @@ def units_table(replay: Replay) -> Any:
         "dirZ": pa.array(np.where(np.isfinite(yaw), 0.0, np.nan), type=pa.float32(), from_pandas=True),
         "owner": pa.array(col(12), type=pa.int16()),
     }
-    return pa.table(columns).replace_schema_metadata({"heat3d": json.dumps(dict(UNIT_HINTS, hz=1.0))})
+    from . import mapside
+
+    t = mapside.add_to_table(pa.table(columns), UNIT_HINTS, declared="team")
+    return t.replace_schema_metadata({"heat3d": json.dumps(dict(UNIT_HINTS, hz=1.0))})
 
 
 def summary(replay: Replay) -> dict[str, Any]:
@@ -1094,6 +1104,18 @@ def _self_check(replay: Replay) -> dict[str, Any]:
     return out
 
 
+def side_check(t: Any) -> dict[str, Any]:
+    """A table's `mapSide` in the match document: its rows per side (0 = none) and which teams have each side."""
+    sides = t.column("mapSide").to_pylist()
+    teams = t.column("team").to_pylist()
+    rows = _count(str(v) for v in sides)
+    by_side: dict[str, set[str]] = {}
+    for s, team in zip(sides, teams):
+        if s:
+            by_side.setdefault(str(s), set()).add(str(team))
+    return {"rows": dict(sorted(rows.items())), "teams": {k: sorted(v) for k, v in sorted(by_side.items())}}
+
+
 def _count(items: Any) -> dict[str, int]:
     out: dict[str, int] = {}
     for x in items:
@@ -1114,16 +1136,21 @@ def write(replay: Replay, folder: str | Path) -> tuple[Path, Path]:
     name = str(replay.match_id)
     data = folder / f"{name}.parquet"
     doc = folder / f"{name}.match.json"
-    pq.write_table(table(replay), data, compression="snappy", row_group_size=256_000)
+    heroes = table(replay)
+    pq.write_table(heroes, data, compression="snappy", row_group_size=256_000)
+    sides = {"heroes": side_check(heroes)}
     if replay.units:
-        pq.write_table(units_table(replay), folder / f"{name}.units.parquet", compression="snappy",
-                       row_group_size=256_000)
+        units = units_table(replay)
+        pq.write_table(units, folder / f"{name}.units.parquet", compression="snappy", row_group_size=256_000)
+        sides["units"] = side_check(units)
     if replay.combat_log.get("tick"):
         import pyarrow as pa
 
         pq.write_table(pa.table(replay.combat_log), folder / f"{name}.combatlog.parquet", compression="zstd")
     # Compact: the parser's data runs to megabytes.
-    doc.write_text(json.dumps(summary(replay), ensure_ascii=False, default=str, separators=(",", ":")), encoding="utf-8")
+    document = summary(replay)
+    document["selfCheck"]["mapSide"] = {"rule": "declared: Radiant 1, Dire 2", **sides}
+    doc.write_text(json.dumps(document, ensure_ascii=False, default=str, separators=(",", ":")), encoding="utf-8")
     return data, doc
 
 

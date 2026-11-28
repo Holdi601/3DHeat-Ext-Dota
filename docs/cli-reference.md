@@ -179,13 +179,17 @@ options:
 
 ### `<match>.parquet`
 
-`time`, `tick`, `event`, `slot`, `player`, `hero`, `team`, `life`, `x`, `y`, `z`, `health`, `maxHealth`, `level`, `other`, `value`, `text`, `dirX`, `dirY`, `dirZ`, `mana`, `maxMana`, `xp`, `strength`, `agility`, `intellect`, `armor`, `magicResist`, `moveSpeed`, `damageMin`, `damageMax`, `attackRange`, `healthRegen`, `manaRegen`, `moving`, `abilityPoints`, `recentDamage`, `items`, `cursorX`, `cursorY`.
+`time`, `tick`, `event`, `slot`, `player`, `hero`, `team`, `life`, `x`, `y`, `z`, `health`, `maxHealth`, `level`, `other`, `value`, `text`, `dirX`, `dirY`, `dirZ`, `mana`, `maxMana`, `xp`, `strength`, `agility`, `intellect`, `armor`, `magicResist`, `moveSpeed`, `damageMin`, `damageMax`, `attackRange`, `healthRegen`, `manaRegen`, `moving`, `abilityPoints`, `recentDamage`, `items`, `cursorX`, `cursorY`, `mapSide`, `mapSideFrom`.
 
 Footer `heat3d` hints: kind `dota2-replay`, axes {'up': 'z', 'flipX': False, 'flipY': True, 'flipZ': False, 'scale': 1}.
 
 ### `<match>.units.parquet`
 
-Footer kind `dota2-replay-units`; extra columns `name`, `class`, `team`, `health`, `owner`, `match`.
+Footer kind `dota2-replay-units`; extra columns `name`, `class`, `team`, `health`, `owner`, `match`, `mapSide`, `mapSideFrom`.
+
+### Map side
+
+In both tables, every row says which side of the map its team plays: `mapSide` (int8) 1 for Radiant (the south-west base), 2 for Dire (the north-east base), 0 for a row of no team (neutral creeps, spectators); `mapSideFrom` says how: `declared` (the replay states the row's team, Radiant or Dire) or `unknown` (`mapSide` 0). The team column stays as the replay has it. The rule is the same in every 3DHeat replay reader: [map sides](https://github.com/Holdi601/3DHeat/blob/main/docs/map-side.md).
 
 ### `<match>.combatlog.parquet`
 
@@ -197,4 +201,4 @@ Footer kind `dota2-replay-units`; extra columns `name`, `class`, `team`, `health
 
 ### `<match>.match.json`
 
-`format` `heat3d-dota-match`; `selfCheck.completeness` counts what was read and kept, `selfCheck.crossCheck` the scoreboard against the game's own record.
+`format` `heat3d-dota-match`; `selfCheck.completeness` counts what was read and kept, `selfCheck.crossCheck` the scoreboard against the game's own record, `selfCheck.mapSide` the rows per side (0 = no team) and the teams on each side, per table.

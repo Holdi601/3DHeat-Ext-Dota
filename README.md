@@ -56,7 +56,7 @@ the folder you will run the commands in. No Git is needed.
    installs gem-dota, the replay parser it reads replays with):
 
    ```bash
-   python -m pip install https://github.com/Holdi601/3DHeat-Ext-Dota/archive/refs/tags/v0.5.0.zip
+   python -m pip install https://github.com/Holdi601/3DHeat-Ext-Dota/archive/refs/tags/v0.6.0.zip
    ```
 
 2. In the folder with `Source2Viewer-CLI.exe`, check that everything is found,

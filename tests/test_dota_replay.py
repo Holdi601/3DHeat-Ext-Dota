@@ -157,6 +157,29 @@ def test_table_places_events_and_counts_lives(tmp_path):
     assert summary["wards"][0]["type"] == "observer" and summary["samples"]["rows"] == 18
 
 
+def test_every_row_says_its_map_side_radiant_1_dire_2(tmp_path):
+    r = _replay()
+    r.units = [(30, 1.0, 400, "CDOTA_BaseNPC_Creep_Lane", "npc_dota_creep_goodguys_melee", 2, 10.0, 20.0, 128.0, 550,
+                550, 180.0, -1),
+               (30, 1.0, 401, "CDOTA_BaseNPC_Creep_Lane", "npc_dota_creep_badguys_melee", 3, 90.0, 20.0, 128.0, 550,
+                550, 0.0, -1),
+               (30, 1.0, 402, "CDOTA_BaseNPC_Creep_Neutral", "npc_dota_neutral_kobold", 4, 50.0, 50.0, 128.0, 240,
+                240, 0.0, -1)]
+    data, doc = d.write(r, tmp_path)
+    t = pq.read_table(data)
+    assert t.schema.field("mapSide").type == "int8" and t.schema.field("mapSideFrom").type == "string"
+    assert {"mapSide", "mapSideFrom"} <= set(json.loads(t.schema.metadata[b"heat3d"])["columns"]["extra"])
+    for row in t.to_pylist():
+        assert (row["mapSide"], row["mapSideFrom"]) == ({"Radiant": 1, "Dire": 2}[row["team"]], "declared")
+    units = pq.read_table(tmp_path / "42.units.parquet")
+    assert units.column("team").to_pylist() == ["Radiant", "Dire", "4"]
+    assert units.column("mapSide").to_pylist() == [1, 2, 0]
+    assert units.column("mapSideFrom").to_pylist() == ["declared", "declared", "unknown"]
+    check = json.loads(doc.read_text(encoding="utf-8"))["selfCheck"]["mapSide"]
+    assert check["heroes"]["teams"] == {"1": ["Radiant"], "2": ["Dire"]} and "0" not in check["heroes"]["rows"]
+    assert check["units"]["rows"] == {"0": 1, "1": 1, "2": 1}
+
+
 def test_events_from_the_combat_log_and_objectives():
     def death(tick, target, attacker, source=None, **kw):
         return SimpleNamespace(tick=tick, log_type=SimpleNamespace(value="DEATH"), target_name=target, attacker_name=attacker,

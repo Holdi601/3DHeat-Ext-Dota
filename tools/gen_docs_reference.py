@@ -38,14 +38,21 @@ def outputs():
             "`ground:terrain`, `structure:terrain`, `water:<surface>` (one per water surface of the collision mesh), "
             f"`structure:tree` ({dota_map.TREE}), and per building class: {buildings}.", "",
             f"`asset.generator`: `{dota_map.GENERATOR}`.", "",
-            "### `<match>.parquet`", "", cols(d.COLUMNS) + ".", "",
+            "### `<match>.parquet`", "", cols((*d.COLUMNS, *d.MAP_SIDE_COLUMNS)) + ".", "",
             f"Footer `heat3d` hints: kind `{d.HINTS['kind']}`, axes {d.HINTS['axes']}.", "",
             "### `<match>.units.parquet`", "", f"Footer kind `{d.UNIT_HINTS['kind']}`; extra columns "
             + cols(d.UNIT_HINTS["columns"]["extra"]) + ".", "",
+            "### Map side", "", "In both tables, every row says which side of the map its team plays: `mapSide` (int8) "
+            "1 for Radiant (the south-west base), 2 for Dire (the north-east base), 0 for a row of no team (neutral "
+            "creeps, spectators); `mapSideFrom` says how: `declared` (the replay states the row's team, Radiant or "
+            "Dire) or `unknown` (`mapSide` 0). The team column stays as the replay has it. The rule is the same in "
+            "every 3DHeat replay reader: [map sides](https://github.com/Holdi601/3DHeat/blob/main/docs/map-side.md).",
+            "",
             "### `<match>.combatlog.parquet`", "", cols(("time", *d.COMBAT_FIELDS)) + ".", "",
             "### Kept whole", "", ", ".join(f"`<match>.{n}.parquet`" for n in dota_keep.SIDECARS) + ".", "",
             "### `<match>.match.json`", "", "`format` `heat3d-dota-match`; `selfCheck.completeness` counts what was "
-            "read and kept, `selfCheck.crossCheck` the scoreboard against the game's own record.", ""]
+            "read and kept, `selfCheck.crossCheck` the scoreboard against the game's own record, `selfCheck.mapSide` "
+            "the rows per side (0 = no team) and the teams on each side, per table.", ""]
 
 
 def build():
