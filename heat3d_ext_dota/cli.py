@@ -78,7 +78,11 @@ def cmd_catalog(args) -> int:
 
     try:
         folder = dota_map.game_folder(args.game)
-        tool = dota_map.find_source2viewer(args.source2viewer)
+        # The package is read directly; Source2Viewer only when that fails.
+        try:
+            tool = dota_map.find_source2viewer(args.source2viewer)
+        except FileNotFoundError:
+            tool = None
         out = Path(args.out) if args.out else _levels("dota", "catalog.json")
         c = catalog.write_catalog(folder, tool, out, source=f"heat3d-dota-maps {__version__}")
     except FileNotFoundError as e:
@@ -87,8 +91,9 @@ def cmd_catalog(args) -> int:
     except (OSError, RuntimeError) as e:
         print(f"heat3d-dota-maps: {e}", file=sys.stderr)
         return 1
-    kinds = {k: sum(1 for i in c["items"] if i["kind"] == k) for k in ("hero", "unit", "item")}
-    print(f"{out}: {kinds['hero']} heroes, {kinds['unit']} units, {kinds['item']} items (build {c['gameBuild'] or '?'})")
+    kinds = {k: sum(1 for i in c["items"] if i["kind"] == k) for k in ("hero", "unit", "item", "ability")}
+    print(f"{out}: {kinds['hero']} heroes, {kinds['unit']} units, {kinds['item']} items, {kinds['ability']} abilities "
+          f"(build {c['gameBuild'] or '?'})")
     return 0
 
 

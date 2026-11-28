@@ -75,13 +75,84 @@ def test_install_that_gains_a_map(tmp_path, no_source2viewer, capsys):
     assert man["entries"]["dota"]["outputs"] == ["dota/dota.glb", "dota/dota.layouts.json"]
     assert "game/dota/maps/dota.vpk" in man["entries"]["dota"]["sources"]
 
-    # A game update brings a map: it is the only new one.
-    (root / "game" / "dota" / "maps" / "dota_new.vpk").write_bytes(b"n")
+    # A game update brings a map: it is the only new one; a new terrain is no new map.
+    (root / "game" / "dota" / "maps" / "overthrow.vpk").write_bytes(b"n")
+    (root / "game" / "dota" / "maps" / "dota_snow.vpk").write_bytes(b"n")
     _, states = status()
-    assert states == {"dota": "current", "hero_demo_main": "current", "dota_new": "new"}
+    assert states == {"dota": "current", "hero_demo_main": "current", "overthrow": "new"}
+
+
+def test_only_the_maps_to_play(tmp_path):
+    """The old versions, terrains, tests, tutorials, sets and asset libraries are not listed; terrains are dota's note."""
+    root = install(tmp_path)
+    for name in ("blackmap", "start", "creeptests", "test_basic", "tutorial_m1", "modular_library_radiant_00_prefab",
+                 "dota_683", "dota_737", "dotaalt", "dota_alt2", "dota_loadout", "dota_sfm", "dota_vr",
+                 "dota_winter", "dota_reef", "dota_ti10"):
+        (root / "game" / "dota" / "maps" / f"{name}.vpk").write_bytes(b"x")
+    maps = {m.id: m.note for m in S._maps(root)}
+    assert maps == {"dota": "terrains: reef, ti10, winter", "hero_demo_main": ""}
+
+
+def vpk(files: dict[str, bytes]) -> bytes:
+    """A version 1 Valve package holding `files` in its directory tree (each file's bytes as its preload)."""
+    import struct
+
+    tree: dict = {}
+    for path, data in files.items():
+        folder, _, name = path.rpartition("/")
+        stem, _, ext = name.rpartition(".")
+        tree.setdefault(ext, {}).setdefault(folder or " ", []).append((stem, data))
+    out = b""
+    for ext, folders in tree.items():
+        out += ext.encode() + b"\0"
+        for folder, names in folders.items():
+            out += folder.encode() + b"\0"
+            for stem, data in names:
+                out += stem.encode() + b"\0" + struct.pack("<IHHIIH", 0, len(data), 0x7FFF, 0, 0, 0xFFFF) + data
+            out += b"\0"
+        out += b"\0"
+    out += b"\0"
+    return struct.pack("<III", 0x55AA1234, 1, len(out)) + out
+
+
+def test_catalogue_items_from_the_package(tmp_path):
+    from test_catalog_models import files
+
+    root = install(tmp_path)
+    pak = root / "game" / "dota" / "pak01_dir.vpk"
+    pak.write_bytes(vpk({k: v.encode("utf-8") for k, v in files().items()}))
+    assert S._catalog_items(root) == {"ability": ["axe_berserkers_call", "creep_slam"], "hero": ["npc_dota_hero_axe"],
+                                      "item": ["item_blink"], "unit": ["npc_dota_creep_badguys_melee"]}
+    contents = S._contents(root)
+    assert [(c.id, c.kind, c.sources) for c in contents] == [("catalog", "catalog", [pak]), ("models", "models", [pak])]
+    out = tmp_path / "levels" / "dota"
+    assert S._existing(out, contents[1]) == [tmp_path / "levels" / "model-packs" / "dota" / "model-pack.json"]
+    # The catalogue without Source2Viewer: read straight from the package.
+    S._extract_content(root, contents[0], out, print)
+    got = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
+    assert {i["id"] for i in got["items"]} == {"npc_dota_hero_axe", "axe_berserkers_call", "creep_slam", "item_blink",
+                                               "npc_dota_creep_badguys_melee"}
 
 
 def test_tasks_and_tools():
     assert S.SPEC.version == (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
     assert [t.id for t in S.SPEC.tasks] == ["catalog", "models"]
     assert entry.run_tool(S.SPEC, "heat3d-dota-maps", ["--help"]) == 0
+
+
+def test_status_lists_the_new_items(tmp_path, capsys):
+    """A catalogue written before abilities were catalogued: they show as new items, the catalogue as outdated."""
+    from test_catalog_models import files
+
+    root = install(tmp_path)
+    (root / "game" / "dota" / "pak01_dir.vpk").write_bytes(vpk({k: v.encode("utf-8") for k, v in files().items()}))
+    out = tmp_path / "levels" / "dota"
+    out.mkdir(parents=True)
+    (out / "catalog.json").write_text(json.dumps({"format": "3dheat-catalog", "items": [
+        {"id": "npc_dota_hero_axe", "kind": "hero"}, {"id": "item_blink", "kind": "item"},
+        {"id": "npc_dota_creep_badguys_melee", "kind": "unit"}]}))
+    g = dataclasses.replace(S.SPEC.games[0], find=lambda given: root)
+    entry.main(dataclasses.replace(S.SPEC, games=[g]), ["status", "--json"])
+    game = json.loads(capsys.readouterr().out)["games"][0]
+    assert {c["id"]: c["state"] for c in game["content"]} == {"catalog": "outdated", "models": "new"}
+    assert game["items"]["new"] == {"ability": ["axe_berserkers_call", "creep_slam"]}

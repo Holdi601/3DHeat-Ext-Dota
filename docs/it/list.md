@@ -26,7 +26,9 @@ Source2Viewer CLI at C:\Tools\3DHeat-Ext-Dota\Source2Viewer-CLI.exe
 ```
 
 `dota` è la mappa normale; le altre sono versioni precedenti, mappe stagionali ed evento e tutorial
-(solo `dota` è stata verificata con i replay).
+(solo `dota` è stata verificata con i replay). La finestra e `status` elencano solo le mappe da giocare: `dota` (con i suoi
+terreni indicati accanto) e ogni mappa che un aggiornamento porta con un nome nuovo; `level dota_winter`
+esporta comunque un terreno.
 
 ## Dove viene cercato Dota 2 {#where-dota-2-is-looked-for}
 

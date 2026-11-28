@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0
+
+- New content is noticed, not only new maps: the catalogue and the model pack are content entries of the
+  install (`status --json` lists them with their state), and the catalogue's items the install holds are
+  compared with the ones already written, so a game update that brings a hero, item or ability says so.
+- `check-new [--json] [--auto-extract]`: the unattended check (skipped while the game runs or updates, at low
+  priority, no window) writes `<levels>/.heat3d-status/<tool>.json`; `--auto-extract` takes only what is new
+  and replaces nothing. `extract --content` and `extract content:<id>` extract the catalogue or the model pack.
+- Abilities in the catalogue: every hero's abilities (from its own script) and the units' and shared ones
+  (`npc_abilities.txt`), each with its English name, who has it, whether it is an ultimate, its behaviour,
+  damage type and its cooldown, mana cost, cast range, cast point and charges per level.
+- The catalogue reads the game's package itself (no Source2Viewer needed for it; Source2Viewer stays the
+  fallback), so it and the new-item check are fast.
+- Only maps to play are listed: `dota` (its seasonal terrains named in its note) and any map a game update
+  adds under a new name. The old map versions kept for replays (`dota_683` ...), the terrains, tutorials,
+  tests, the hero loadout, film and VR sets and the asset libraries are no longer reported as new maps.
+- `models --only <ids>` keeps the pack's other models in its index (it wrote an index of just those).
+
 ## 0.4.0
 
 - Its own icon: the 3DHeat cube with a text badge for its game (letters in 3DHeat's colours), as the

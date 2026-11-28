@@ -9,6 +9,7 @@ release executables run the same.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from . import __version__
@@ -39,10 +40,37 @@ def _find(given: str | None) -> Path | None:
     return None
 
 
+#: In the maps folder but no map to play: the empty and menu levels, the tests and tutorials, the asset
+#: libraries, the hero loadout's, film and VR sets.
+NOT_MAPS = re.compile(r"blackmap|start|creeptests|test_.*|tutorial_.*|modular_library_.*|dotaalt\d*|dota_alt\d*"
+                      r"|dota_(loadout|sfm|vr)")
+#: The old versions of the map, kept for old replays (`dota_683`, `dota_737`).
+OLD_VERSION = re.compile(r"dota_\d+")
+#: The same map in another look: the terrains (`dota_winter`, `dota_reef`, `dota_ti10`, ...).
+TERRAIN = re.compile(r"dota_[a-z][a-z0-9_]*")
+
+
 def _maps(game: Path) -> list[MapSource]:
+    """
+    The maps to play: `dota` and any other map Valve adds (a new mode's map shows as new); the old
+    versions, terrains and the rest of the maps folder do not. The terrains are named in `dota`'s note;
+    `heat3d-dota-maps level dota_winter` exports one.
+    """
     from .dota_map import maps
 
-    return [MapSource(p.stem, p.stem, [p]) for p in maps(game / "game" / "dota")]
+    out, terrains = [], []
+    for p in maps(game / "game" / "dota"):
+        stem = p.stem.lower()
+        if NOT_MAPS.fullmatch(stem) or OLD_VERSION.fullmatch(stem):
+            continue
+        if TERRAIN.fullmatch(stem):
+            terrains.append(stem.removeprefix("dota_"))
+            continue
+        out.append(MapSource(p.stem, p.stem, [p]))
+    for m in out:
+        if m.id.lower() == "dota" and terrains:
+            m.note = "terrains: " + ", ".join(terrains)
+    return out
 
 
 def _extract(game: Path, m: MapSource, out: Path, log) -> list[Path]:
@@ -57,6 +85,62 @@ def _extract(game: Path, m: MapSource, out: Path, log) -> list[Path]:
     except (OSError, RuntimeError, ValueError) as e:
         log(f"{m.id}: no layouts ({e})")
     return [p for p in (level, out / f"{m.id}.layouts.json") if p.is_file()]
+
+
+#: The other content an install gives: (id, title, kind). Both are made from the game's package.
+CONTENT = (("catalog", "Heroes, units, items and abilities catalogue", "catalog"),
+           ("models", "Hero and unit models (local model pack)", "models"))
+
+
+def _contents(game: Path) -> list[MapSource]:
+    pak = game / "game" / "dota" / "pak01_dir.vpk"
+    return [MapSource(cid, title, [pak], kind=kind) for cid, title, kind in CONTENT]
+
+
+def _pack_folder(out: Path) -> Path:
+    """The model pack's folder beside the catalogue's (`<levels>/model-packs/dota` for `<levels>/dota`)."""
+    return out.parent / "model-packs" / "dota"
+
+
+def _existing(out: Path, m: MapSource) -> list[Path]:
+    """What a map or content entry extracted before there were manifests left behind."""
+    kind = m.kind
+    if kind == "catalog":
+        return [out / "catalog.json"]
+    if kind == "models":
+        return [_pack_folder(out) / "model-pack.json"]
+    return [out / f"{m.id}.glb"]
+
+
+def _extract_content(game: Path, m: MapSource, out: Path, log) -> list[Path]:
+    from . import catalog, dota_map, models
+
+    folder = game / "game" / "dota"
+    source = f"heat3d-dota-maps {__version__}"
+    if m.id == "catalog":
+        try:
+            tool = dota_map.find_source2viewer()
+        except FileNotFoundError:
+            tool = None  # the package is read directly; Source2Viewer is only the fallback
+        catalog.write_catalog(folder, tool, out / "catalog.json", source=source)
+        return [out / "catalog.json"]
+    if m.id == "models":
+        pack = _pack_folder(out)
+        pack.mkdir(parents=True, exist_ok=True)
+        r = models.write_pack(folder, dota_map.find_source2viewer(), pack, source=source, say=log)
+        if not r["units"]:
+            raise RuntimeError("no model exported")
+        if r["failed"]:
+            log(f"not exported by Source2Viewer: {', '.join(r['failed'])}")
+        return [pack / "model-pack.json", *(pack / f"{uid}.glb" for uid in r["units"])]
+    raise ValueError(f"no such content: {m.id}")
+
+
+def _catalog_items(game: Path) -> dict[str, list[str]]:
+    """The heroes, units, items and abilities the install holds, by the catalogue's kinds."""
+    from .catalog import install_items
+
+    return install_items(game / "game" / "dota")
 
 
 def _build(game: Path) -> str | None:
@@ -94,14 +178,16 @@ SPEC = Spec(
     games=[GameSpec(
         key="dota", label="Dota 2", find=_find, subdir="dota", build=_build,
         maps=_maps, extract=_extract,
-        existing_outputs=lambda out, m: [out / f"{m.id}.glb"],
+        existing_outputs=_existing,
         output_version="0.2.0",
         platforms=("windows-x64", "linux-x64", "macos-arm64"),
+        # The catalogue and the model pack as content: a game update that brings a hero, item or ability shows.
+        contents=_contents, extract_content=_extract_content, catalog_items=_catalog_items,
     )],
     checks=_checks,
     tasks=[
         Task(
-            "catalog", "Heroes, units and items catalogue", [],
+            "catalog", "Heroes, units, items and abilities catalogue", [],
             lambda v, levels: ["heat3d-dota-maps", "catalog", *_game_args()],
             help="catalog.json in the levels folder's dota folder, from your install",
         ),

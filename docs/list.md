@@ -22,7 +22,10 @@ Source2Viewer CLI at C:\Tools\3DHeat-Ext-Dota\Source2Viewer-CLI.exe
 ```
 
 `dota` is the normal map; the others are older versions, seasonal and event
-maps and tutorials (only `dota` was checked against replays).
+terrains, tutorials and tests (only `dota` was checked against replays). The
+window and `status` list only the maps to play: `dota` (its terrains named
+beside it) and any map a game update adds under a new name; `level dota_winter`
+still exports a terrain.
 
 ## Where Dota 2 is looked for
 

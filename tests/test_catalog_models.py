@@ -19,17 +19,34 @@ HERO = '''"DOTAHeroes"
 		"Ability10"	"special_bonus_unique_axe"
 		"MovementSpeed"	"310"	// comment
 		[$WIN32]
+		"AbilityDefinitions"
+		{
+			"axe_berserkers_call"
+			{
+				"AbilityBehavior"	"DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_IMMEDIATE"
+				"AbilityCooldown"	"17 15 13 11"
+				"AbilityValues" { "AbilityManaCost" { "value" "80" } }
+			}
+			"axe_unnamed_helper" { "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_HIDDEN" }
+			"special_bonus_unique_axe" { }
+		}
 	}
 }'''
 LOC = '\ufeff"lang" { "Language" "English" "Tokens" { "DOTA_Tooltip_Ability_item_blink" "Blink Dagger" '\
+      '"DOTA_Tooltip_ability_axe_berserkers_call" "Berserker Call" "DOTA_Tooltip_ability_creep_slam" "Slam" '\
       '"npc_dota_creep_badguys_melee" "Melee Creep" } }'
-UNITS = '"DOTAUnits" { "Version" "1" "npc_dota_creep_badguys_melee" { "Model" "models/creeps/x.vmdl" "BaseClass" "npc_dota_creep_lane" } }'
+UNITS = '"DOTAUnits" { "Version" "1" "npc_dota_creep_badguys_melee" { "Model" "models/creeps/x.vmdl" '\
+        '"BaseClass" "npc_dota_creep_lane" "Ability1" "creep_slam" } }'
 ITEMS = '"DOTAAbilities" { "Version" "1" "item_blink" { "ItemCost" "2250" "ID" "1" } "item_recipe_x" { } }'
+ABILITIES = '"DOTAAbilities" { "Version" "1" "ability_base" { } "creep_slam" { "AbilityType" "ABILITY_TYPE_ULTIMATE" '\
+            '"AbilityCastRange" "300" "AbilityUnitDamageType" "DAMAGE_TYPE_PHYSICAL" } "unused_thing" { } }'
+IDS = '"DOTAAbilityIDs" { "Version" "1" "UnitAbilities" { "Locked" { "axe_berserkers_call" "5007" "creep_slam" "9" } } }'
 
 
 def files():
     return {"scripts/npc/heroes/npc_dota_hero_axe.txt": HERO, "scripts/npc/npc_units.txt": UNITS,
-            "scripts/npc/items.txt": ITEMS, "resource/localization/abilities_english.txt": LOC}
+            "scripts/npc/items.txt": ITEMS, "resource/localization/abilities_english.txt": LOC,
+            "scripts/npc/npc_abilities.txt": ABILITIES, "scripts/npc/npc_ability_ids.txt": IDS}
 
 
 def test_kv_and_tokens():
@@ -49,6 +66,28 @@ def test_catalog_heroes_units_items():
     assert by["npc_dota_creep_badguys_melee"]["class"] == "creep"
     assert by["item_blink"]["name"] == "Blink Dagger" and by["item_blink"]["numbers"]["cost"] == 2250
     assert "item_recipe_x" not in by
+
+
+def test_catalog_abilities():
+    """Each hero's abilities (its slots, from its AbilityDefinitions) and the units' ones, with their numbers."""
+    by = {i["id"]: i for i in catalog.build_catalog(files())["items"] if i["kind"] == "ability"}
+    assert set(by) == {"axe_berserkers_call", "creep_slam"}  # no talent, no unnamed helper, no unused one
+    call = by["axe_berserkers_call"]
+    assert (call["name"], call["class"], call["group"], call["owner"]) == ("Berserker Call", "basic", "hero",
+                                                                          "npc_dota_hero_axe")
+    assert call["numbers"] == {"cooldown": [17, 15, 13, 11], "manaCost": 80, "id": 5007}
+    assert call["behaviour"] == ["no_target", "immediate"]
+    slam = by["creep_slam"]
+    assert (slam["class"], slam["group"], slam["owner"], slam["damageType"]) == (
+        "ultimate", "unit", "npc_dota_creep_badguys_melee", "physical")
+    assert slam["numbers"] == {"castRange": 300, "id": 9}
+
+
+def test_some_models_keep_the_pack(tmp_path):
+    """`models --only` adds to a pack's index; the models already in it stay listed."""
+    modelpack.write_index(tmp_path, "dota", "1", "t", {"axe": {"file": "axe.glb"}})
+    assert modelpack.read_units(tmp_path) == {"axe": {"file": "axe.glb", "gameBuild": "1", "source": "t"}}
+    assert modelpack.read_units(tmp_path / "none") == {}
 
 
 def test_collect_and_items_on_body():

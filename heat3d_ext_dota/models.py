@@ -268,5 +268,8 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
                 w["id"], built, kind=w["kind"], domain=meta["domain"], name=w["name"], aliases=w["aliases"],
                 type_word=w["type"], source_key=key, model=w["model"], items=w["items"], modelScale=w["scale"])
     if units:
+        # Some models asked for (`--only`): the pack's other models stay in its index.
+        if only:
+            units = {**modelpack.read_units(out_dir), **units}
         modelpack.write_index(out_dir, GAME, build, source, units)
     return {"units": units, "failed": failed}

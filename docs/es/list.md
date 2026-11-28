@@ -26,7 +26,9 @@ Source2Viewer CLI at C:\Tools\3DHeat-Ext-Dota\Source2Viewer-CLI.exe
 ```
 
 `dota` es el mapa normal; los demás son versiones antiguas, mapas de temporada y de eventos
-y tutoriales (solo `dota` se comprobó con repeticiones).
+y tutoriales (solo `dota` se comprobó con repeticiones). La ventana y `status` solo muestran mapas para jugar:
+`dota` (con sus terrenos nombrados al lado) y cualquier mapa que una actualización traiga con un nombre
+nuevo; `level dota_winter` sigue exportando un terreno.
 
 ## Dónde se busca Dota 2 {#where-dota-2-is-looked-for}
 

@@ -178,6 +178,16 @@ def unit_entry(uid: str, built: Built, *, kind: str, domain: str, anchor: str = 
     }
 
 
+def read_units(folder: Path) -> dict[str, dict]:
+    """The units a pack's index already lists (none when there is no index or it cannot be read)."""
+    try:
+        doc = json.loads((folder / "model-pack.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    units = doc.get("units") if isinstance(doc, dict) else None
+    return dict(units) if isinstance(units, dict) else {}
+
+
 def write_index(folder: Path, game: str, game_build: str, source: str, units: dict[str, dict]) -> Path:
     out = folder / "model-pack.json"
     for e in units.values():
