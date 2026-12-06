@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.0
+
+The model pack as the game shows it: each model's own levels of detail, nothing cut down.
+
+- `lod0` is the model's finest level whole, with all its default items (was simplified to 6,000 triangles);
+  `lod1` the model's own next level, read from the decompiled model's mesh files and posed by the same skeleton;
+  `lod2` its next level with at least 600 triangles. Only a level the model lacks is simplified from the one
+  before, to about a third (no fewer than 600 triangles). A part over 65,000 vertices is split (`hull`, `hull.2`).
+- The idle pose is the model's own idle (its `ACT_DOTA_IDLE` animation, e.g. `pudge_idle_anim`): many heroes stood
+  in their bind pose before.
+- No default item is left out any more: items sit on the hero's bones as in the game (Pudge's hook was dropped as
+  "lying on the ground" in the bind pose). A body group shows its first choice only, as the game does.
+- Source2Viewer runs hidden and at below-normal priority.
+
 ## 0.6.0
 
 - Every replay row says which side of the map its team plays (`mapSide` 1 for Radiant, 2 for Dire,

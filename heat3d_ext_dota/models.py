@@ -3,9 +3,10 @@ Dota 2's hero and unit models from your own install, as a local model pack for t
 
 Each hero (its `Model` in `scripts/npc/heroes/*.txt`, with the default items `items_game.txt` gives it) and each
 unit of `npc_units.txt` with a model is exported by Source2Viewer's CLI to glTF with its idle animation, posed at
-the idle's first frame (the skin applied here), scaled by its `ModelScale`, welded and simplified to three levels of
-detail, and written as one `.glb` per unit plus `model-pack.json` (layout in `modelpack.py`). The pack is for this
-machine only.
+the idle's first frame (the skin applied here), scaled by its `ModelScale` and written as one `.glb` per unit plus
+`model-pack.json` (layout in `modelpack.py`). The glTF export holds a model's finest level of detail, taken whole; its
+coarser levels come from the decompiled model's mesh files (`vmdl.py`, `dmx.py`), posed by the same skeleton, and
+only a level the model lacks is simplified (`modelpack.build_lods`). The pack is for this machine only.
 """
 
 from __future__ import annotations
@@ -18,12 +19,9 @@ from typing import Callable
 
 import numpy as np
 
-from . import glb, kv, modelpack
+from . import dmx, glb, kv, modelpack, vmdl
 from .catalog import GAME, game_build, read_scripts, unit_class
 
-#: Triangles per level of detail: heroes and units are small on a Dota map, and there are many.
-BUDGETS = (6000, 1800, 500)
-BUILDING_BUDGETS = (9000, 2500, 700)
 IDLE = re.compile(r"^(idle|idle_anim|idle1|idle_loop|ACT_DOTA_IDLE)$", re.I)
 #: Models that are nothing to draw.
 SKIP_MODEL = re.compile(r"development/|invisiblebox|dummy|/empty", re.I)
@@ -46,11 +44,21 @@ def _matrix(t: np.ndarray, r: np.ndarray, s: np.ndarray) -> np.ndarray:
     return m
 
 
-def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None) -> tuple[list[tuple[np.ndarray, np.ndarray]], dict[str, np.ndarray]]:
+class Rig:
+    """A model's joints by name: posed (the idle's first frame) and bind-pose world matrices, glTF metres."""
+
+    def __init__(self, world: dict[str, np.ndarray], bind: dict[str, np.ndarray]):
+        self.world = world
+        self.bind = bind
+
+
+def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None, idle: str = "",
+          skip: set[str] | frozenset = frozenset()) -> tuple[list[tuple[np.ndarray, np.ndarray]], Rig]:
     """
-    Every mesh of a glTF export in its idle pose (the first frame of the idle animation, else the bind pose), in
-    glTF metres. `pose` gives joints' world matrices by name (a hero's, for its items); returns the meshes and this
-    file's joint matrices by name.
+    Every mesh of a glTF export in its idle pose (the first frame of the animation `idle`, else of one named like an
+    idle, else the bind pose), in glTF metres. `pose` gives joints' world matrices by name (a hero's, for its items,
+    which share the hero's bones): a joint the hero has follows the hero, the item's own others keep its pose.
+    `skip`: render meshes left out (the export names a mesh node `<model>.<mesh>`).
     """
     nodes = doc.get("nodes", [])
     local = [list(_trs(n)) for n in nodes]
@@ -58,9 +66,11 @@ def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None) 
         if "matrix" in n:
             m = np.array(n["matrix"], float).reshape(4, 4).T
             local[n_i] = [m[:3, 3], None, m]
+    rest = [list(x) for x in local]
     anims = doc.get("animations", [])
-    anim = next((a for a in anims if IDLE.match(a.get("name", ""))), None) or next(
-        (a for a in anims if "idle" in a.get("name", "").lower()), None)
+    anim = (next((a for a in anims if idle and a.get("name", "").lower() == idle.lower()), None)
+            or next((a for a in anims if IDLE.match(a.get("name", ""))), None)
+            or next((a for a in anims if "idle" in a.get("name", "").lower()), None))
     if anim:
         for ch in anim.get("channels", []):
             target = ch.get("target", {})
@@ -71,31 +81,33 @@ def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None) 
             if len(out) and local[node][1] is not None:
                 local[node][{"translation": 0, "rotation": 1, "scale": 2}[path]] = np.asarray(out[0], float)
     parent = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
-    world: dict[int, np.ndarray] = {}
 
-    def world_of(i: int) -> np.ndarray:
-        if i not in world:
-            t, r, s = local[i]
+    def chain(trs: list, cache: dict, i: int) -> np.ndarray:
+        if i not in cache:
+            t, r, s = trs[i]
             m = s if r is None else _matrix(t, r, s)
-            world[i] = world_of(parent[i]) @ m if i in parent else m
-        return world[i]
+            cache[i] = chain(trs, cache, parent[i]) @ m if i in parent else m
+        return cache[i]
 
-    joints_by_name = {nodes[i].get("name", ""): world_of(i) for i in range(len(nodes))}
+    world: dict[int, np.ndarray] = {}
+    bind: dict[int, np.ndarray] = {}
+    names = [n.get("name", "") for n in nodes]
+    own = {names[i]: chain(local, world, i) for i in range(len(nodes))}
+    rig = Rig({k: (pose[k] if pose is not None and k in pose else v) for k, v in own.items()},
+              {names[i]: chain(rest, bind, i) for i in range(len(nodes))})
+    for skin in doc.get("skins", []):
+        if "inverseBindMatrices" in skin:
+            ibm = glb._accessor(doc, blob, skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
+            for j, ji in enumerate(skin["joints"]):
+                rig.bind[names[ji]] = np.linalg.inv(ibm[j])
     meshes = []
     for i, n in enumerate(nodes):
-        if "mesh" not in n:
+        if "mesh" not in n or n.get("name", "").partition(".")[2] in skip:
             continue
         skin = doc["skins"][n["skin"]] if "skin" in n and doc.get("skins") else None
-        if pose is not None and (skin is None or not any(nodes[j].get("name", "") in pose for j in skin["joints"])):
-            continue  # an item on a skeleton of its own (placed by attachment, not bones): left out
         if skin is not None:
             ibm = glb._accessor(doc, blob, skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
-            mats = []
-            for j, ji in enumerate(skin["joints"]):
-                name = nodes[ji].get("name", "")
-                w = pose[name] if pose is not None and name in pose else world_of(ji)
-                mats.append(w @ ibm[j])
-            mats = np.stack(mats)
+            mats = np.stack([rig.world[names[ji]] @ ibm[j] for j, ji in enumerate(skin["joints"])])
         for prim in doc["meshes"][n["mesh"]]["primitives"]:
             if prim.get("mode", 4) != 4 or "indices" not in prim:
                 continue
@@ -107,17 +119,38 @@ def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None) 
                 ws = raw.astype(float)
                 if raw.dtype.kind in "iu":
                     ws = ws / np.iinfo(raw.dtype).max
-                ws = ws / np.maximum(ws.sum(1, keepdims=True), 1e-9)
-                h = np.c_[p, np.ones(len(p))]
-                out = np.zeros((len(p), 4))
-                for k in range(js.shape[1]):
-                    out += ws[:, k:k + 1] * np.einsum("nij,nj->ni", mats[js[:, k]], h)
-                p = out[:, :3]
+                p = _blend(p, mats, js, ws)
             else:
-                m = world_of(i)
+                m = chain(local, world, i)
                 p = p @ m[:3, :3].T + m[:3, 3]
             meshes.append((p, t))
-    return meshes, joints_by_name
+    return meshes, rig
+
+
+def _blend(p: np.ndarray, mats: np.ndarray, js: np.ndarray, ws: np.ndarray) -> np.ndarray:
+    """Linear blend skinning; a vertex with no weight stays where it is."""
+    total = ws.sum(1, keepdims=True)
+    ws = ws / np.maximum(total, 1e-9)
+    h = np.c_[p, np.ones(len(p))]
+    out = np.zeros((len(p), 4))
+    for k in range(js.shape[1]):
+        out += ws[:, k:k + 1] * np.einsum("nij,nj->ni", mats[js[:, k]], h)
+    return np.where(total > 1e-9, out[:, :3], p)
+
+
+#: Source units (inches, Z up, X forward) -> Source2Viewer's glTF (metres, Y up): (y, z, x) * 0.0254.
+SOURCE_TO_GLTF = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]], float) * 0.0254
+
+
+def skinned(mesh: dmx.Mesh, rig: Rig) -> np.ndarray:
+    """A decompiled mesh (bind pose, Source units) posed by a rig as the glTF export poses the model's finest level."""
+    p = mesh.positions @ SOURCE_TO_GLTF.T
+    if mesh.joint_index is None or not mesh.joints:
+        return p
+    eye = np.eye(4)
+    mats = np.stack([rig.world[j] @ np.linalg.inv(rig.bind[j]) if j in rig.world and j in rig.bind else eye
+                     for j in mesh.joints])
+    return _blend(p, mats, np.clip(mesh.joint_index, 0, len(mats) - 1), mesh.joint_weight)
 
 
 def to_figure(gl: np.ndarray, scale: float) -> np.ndarray:
@@ -151,33 +184,83 @@ def _vmdl_c(model: str) -> str:
     return model[:-5] + ".vmdl_c" if model.endswith(".vmdl") else model + "_c"
 
 
-def export(tool: Path, pak: Path, models: list[str], out: Path) -> None:
-    """Source2Viewer exporting `models` (with their idle animations) to `out` as .glb, in batches."""
+def _run(args: list[str]) -> None:
+    subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                   creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def decompile(tool: Path, pak: Path, models: list[str], out: Path) -> dict[str, vmdl.ModelInfo]:
+    """
+    Each model's levels of detail, idle animation and attachments, from Source2Viewer's decompiled `.vmdl`; its
+    render meshes stay in `out` as `.dmx` (the animations decompiled with them are deleted right away).
+    """
+    infos: dict[str, vmdl.ModelInfo] = {}
+    keep: set[Path] = set()
     for k in range(0, len(models), 40):
         batch = models[k:k + 40]
-        subprocess.run([str(tool), "-i", str(pak), "-d", "-f", ",".join(_vmdl_c(m) for m in batch), "-o", str(out),
-                        "--gltf_export_format", "glb", "--gltf_export_animations",
-                        "--gltf_animation_list", "idle,idle_anim,idle1,idle_loop"],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+        _run([str(tool), "-i", str(pak), "-d", "-f", ",".join(_vmdl_c(m) for m in batch), "-o", str(out)])
+        for m in batch:
+            path = out / m
+            if path.is_file():
+                infos[m] = vmdl.model_info(path.read_text("utf-8", "replace"))
+                keep |= {(out / f).resolve() for f in infos[m].files.values()}
+        for f in out.rglob("*.dmx"):
+            if f.resolve() not in keep:
+                f.unlink()
+    return infos
 
 
-def _held(p: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> bool:
-    """
-    Whether an item's posed mesh is on the body: not lying flat on the ground or off to the side, as an item does
-    whose bones the game moves by attachment rather than animation.
-    """
-    if not len(p):
-        return False
-    size = hi - lo
-    c = (p.min(0) + p.max(0)) / 2
-    low = p[:, 1].max() < lo[1] + 0.15 * size[1] or p[:, 1].min() < lo[1] - 0.05 * size[1]
-    flat = low or (p[:, 1].max() - p[:, 1].min() < 0.12 * size[1] and p[:, 1].min() < lo[1] + 0.08 * size[1])
-    aside = np.any(np.abs(c[[0, 2]] - (lo[[0, 2]] + hi[[0, 2]]) / 2) > 0.6 * size[[0, 2]] + 0.1)
-    return not (flat or aside)
+def export(tool: Path, pak: Path, models: list[str], out: Path, idles: dict[str, str] | None = None) -> None:
+    """Source2Viewer exporting `models` (their finest level, with their idle animations) to `out` as .glb, in batches."""
+    for k in range(0, len(models), 40):
+        batch = models[k:k + 40]
+        names = sorted({(idles or {}).get(m) for m in batch} - {None, ""} | {"idle", "idle_anim", "idle1", "idle_loop"})
+        _run([str(tool), "-i", str(pak), "-d", "-f", ",".join(_vmdl_c(m) for m in batch), "-o", str(out),
+              "--gltf_export_format", "glb", "--gltf_export_animations", "--gltf_animation_list", ",".join(names)])
 
 
 def _glb_of(out: Path, model: str) -> Path:
     return out / Path(model).with_suffix(".glb")
+
+
+def model_lods(gl: Path, dec: Path, model: str, info: vmdl.ModelInfo | None, pose: dict | None = None
+               ) -> tuple[list[list[tuple[np.ndarray, np.ndarray]]], Rig]:
+    """
+    A model's own levels of detail, finest first, each as its meshes posed (glTF metres): the finest from the glTF
+    export, whole; the coarser ones from the decompiled render meshes, posed by the same skeleton. A level whose mesh
+    files are missing ends the list. `pose`: the hero's joints, for an item.
+    """
+    doc, blob = glb.read(_glb_of(gl, model))
+    fine, rig = posed(doc, blob, pose=pose, idle=info.idle if info else "", skip=info.hidden if info else frozenset())
+    lods = [[(p, t) for p, t in fine if len(t)]]
+    for names in (info.lods[1:] if info else []):
+        level = []
+        for name in names:
+            f = dec / info.files[name]
+            if not f.is_file():
+                return lods, rig
+            mesh = dmx.read_mesh(f)
+            if len(mesh.triangles):
+                level.append((skinned(mesh, rig), mesh.triangles))
+        if not level:
+            break
+        lods.append(level)
+    return lods, rig
+
+
+def unit_lods(gl: Path, dec: Path, w: dict, infos: dict[str, vmdl.ModelInfo]) -> list[list[tuple[np.ndarray, np.ndarray]]]:
+    """
+    A hero's or unit's own levels of detail, each its model's level with its default items' (an item with fewer
+    levels keeps its coarsest), in glTF metres. Items share the hero's bones (the game merges them onto the hero's
+    skeleton), so they are posed by the hero's idle.
+    """
+    body, rig = model_lods(gl, dec, w["model"], infos.get(w["model"]))
+    parts = [body]
+    for item in w["items"]:
+        if _glb_of(gl, item).exists():
+            parts.append(model_lods(gl, dec, item, infos.get(item), pose=rig.world)[0])
+    count = max(len(p) for p in parts)
+    return [[m for p in parts for m in p[min(k, len(p) - 1)]] for k in range(count)]
 
 
 def collect(files: dict[str, str], items_game: str) -> list[dict]:
@@ -221,45 +304,35 @@ def collect(files: dict[str, str], items_game: str) -> list[dict]:
 
 
 def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: list[str] | None = None,
-               say: Callable[[str], None] = print) -> dict:
+               say: Callable[[str], None] = print, work: Path | None = None) -> dict:
     pak = folder / "pak01_dir.vpk"
     build = game_build(folder)
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
         tmp = Path(tmp)
         files = read_scripts(tool, pak, tmp / "scripts")
-        subprocess.run([str(tool), "-i", str(pak), "-f", "scripts/items/items_game.txt", "-o", str(tmp / "ig")],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+        _run([str(tool), "-i", str(pak), "-f", "scripts/items/items_game.txt", "-o", str(tmp / "ig")])
         # One file asked for: Source2Viewer writes it at the output path itself.
         ig = tmp / "ig" if (tmp / "ig").is_file() else tmp / "ig" / "scripts" / "items" / "items_game.txt"
         wanted = collect(files, ig.read_text("utf-8", "replace") if ig.exists() else "")
         if only:
             wanted = [w for w in wanted if any(o.lower() in w["id"] or o.lower() == w["name"].lower() for o in only)]
         models = sorted({m for w in wanted for m in [w["model"], *w["items"]]})
-        say(f"exporting {len(models)} models for {len(wanted)} heroes and units")
-        export(tool, pak, models, tmp / "m")
+        say(f"reading the levels of detail of {len(models)} models for {len(wanted)} heroes and units")
+        infos = decompile(tool, pak, models, tmp / "d")
+        say(f"exporting {len(models)} models")
+        export(tool, pak, models, tmp / "m", {m: i.idle for m, i in infos.items()})
         units: dict[str, dict] = {}
         failed = []
         for w in wanted:
-            path = _glb_of(tmp / "m", w["model"])
-            if not path.exists():
+            if not _glb_of(tmp / "m", w["model"]).exists():
                 failed.append(w["id"])
                 continue
-            meshes, pose = posed(*glb.read(path))
-            body = np.concatenate([p for p, t in meshes if len(t)]) if meshes else np.zeros((1, 3))
-            lo, hi = body.min(0), body.max(0)
-            for item in w["items"]:
-                ip = _glb_of(tmp / "m", item)
-                if ip.exists():
-                    meshes += [m for m in posed(*glb.read(ip), pose=pose)[0] if _held(m[0], lo, hi)]
-            meshes = [(p, t) for p, t in meshes if len(t)]
-            if not meshes:
+            game = [[(to_figure(p, w["scale"]), t) for p, t in level] for level in unit_lods(tmp / "m", tmp / "d", w, infos)]
+            if not game[0]:
                 failed.append(w["id"])
                 continue
-            offs = np.cumsum([0] + [len(p) for p, _ in meshes])
-            v = to_figure(np.concatenate([p for p, _ in meshes]), w["scale"])
-            f = np.concatenate([t + offs[i] for i, (_, t) in enumerate(meshes)])
-            built = modelpack.build_lods({"hull": (v, f)}, BUILDING_BUDGETS if w["kind"] == "building" else BUDGETS)
-            key = f"{w['model']}|{','.join(w['items'])}|{w['scale']}|{build}"
+            built = modelpack.build_lods(game)
+            key = f"{w['model']}|{','.join(w['items'])}|{w['scale']}|{build}|lods{modelpack.FORMAT}"
             asset = {"source": source, "version": 1, "game": GAME, "gameBuild": build, "unit": w["id"], "scale": 1}
             meta = {"unit": w["id"], "kind": w["kind"], "domain": "person",
                     "anchor": "ground", "pivots": {}}

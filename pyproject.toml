@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heat3d-ext-dota"
-version = "0.6.0"
+version = "0.7.0"
 description = "Dota 2 for 3DHeat: the map from your own install as a level (ground, cliffs, water, trees, buildings; read by Source2Viewer's CLI), and replays (.dem) as tables (read with gem-dota)"
 readme = "README.md"
 license = { file = "LICENSE" }

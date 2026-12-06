@@ -24,7 +24,20 @@ import numpy as np
 PARTS = ("hull", "gear", "turret", "gun")
 
 
-def weld(v: np.ndarray, f: np.ndarray, tol: float = 1e-4) -> tuple[np.ndarray, np.ndarray]:
+#: Triangles per level of detail: full (None: the model's finest level whole, never simplified), coarse, far. Only
+#: a model without a coarser level of its own gets one simplified from the level before, to a third of it within these.
+BUDGETS = (None, 12000, 1500)
+#: The far level: the model's first level after the coarse one with at least this many triangles (a simplified one
+#: is made no smaller than this, nor larger than its source).
+FAR_MIN = 600
+#: The viewer packs a part's positions in 16 bits: a part holds at most this many vertices, a larger one is split in
+#: chunks `hull`, `hull.2`, ...
+VERT_CAP = 65000
+#: Changes with how levels are made, so packs written before are told apart (`unit_entry`'s key).
+FORMAT = 2
+
+
+def weld(v: np.ndarray, f: np.ndarray, tol: float = 1e-5) -> tuple[np.ndarray, np.ndarray]:
     """Vertices at the same place made one (split by texture seams in the source), degenerate triangles dropped."""
     if not len(v):
         return v, f
@@ -44,10 +57,41 @@ def simplify(v: np.ndarray, f: np.ndarray, budget: int) -> tuple[np.ndarray, np.
 
         v, f = fast_simplification.simplify(v.astype(np.float64), f.astype(np.int64),
                                             target_reduction=1 - budget / len(f), agg=5)
+    return _compact(v, f)
+
+
+def _compact(v: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     used = np.unique(f)
     remap = np.full(len(v), -1, np.int64)
     remap[used] = np.arange(len(used))
     return np.asarray(v[used], np.float32), remap[f].astype(np.int64)
+
+
+def split(v: np.ndarray, f: np.ndarray, name: str = "hull", cap: int = VERT_CAP) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """
+    A part as chunks of at most `cap` vertices each (`hull`, `hull.2`, ...), triangles in their order, each chunk with
+    its own vertices (one shared by two chunks is in both).
+    """
+    v, f = _compact(np.asarray(v), np.asarray(f, np.int64))
+    if len(v) <= cap:
+        return {name: (v, f)} if len(f) else {}
+    out: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    at = 0
+    while at < len(f):
+        # The longest run of triangles from `at` with no more than `cap` distinct vertices (each adds at most 3).
+        lo, hi = at + max(1, cap // 3), len(f)
+        if len(np.unique(f[at:hi])) > cap:
+            while hi - lo > 1:
+                mid = (lo + hi) // 2
+                if len(np.unique(f[at:mid])) <= cap:
+                    lo = mid
+                else:
+                    hi = mid
+            hi = lo
+        cv, cf = _compact(v, f[at:hi])
+        out[name if not out else f"{name}.{len(out) + 1}"] = (cv, cf)
+        at = hi
+    return out
 
 
 @dataclass
@@ -65,19 +109,65 @@ class Built:
     dm: list = field(default_factory=list)
 
 
-def build_lods(parts: dict[str, tuple[np.ndarray, np.ndarray]], budgets: tuple[int, int, int]) -> Built:
-    """Three levels of detail of welded parts, each part's share of a level's budget by its share of triangles."""
-    parts = {k: weld(np.asarray(v, np.float64), np.asarray(f, np.int64)) for k, (v, f) in parts.items() if len(f)}
-    total = sum(len(f) for _, f in parts.values()) or 1
-    lods = []
-    for budget in budgets:
-        lp = {}
-        for name, (v, f) in parts.items():
-            share = max(12, int(budget * len(f) / total))
-            lp[name] = simplify(v, f, share)
-        tris = sum(len(f) for _, f in lp.values())
-        lods.append(Lod(lp, tris, tris < total))
+def _merge(meshes: list[tuple[np.ndarray, np.ndarray]]) -> tuple[np.ndarray, np.ndarray]:
+    meshes = [(np.asarray(v, np.float64), np.asarray(f, np.int64)) for v, f in meshes if len(f)]
+    if not meshes:
+        return np.zeros((0, 3)), np.zeros((0, 3), np.int64)
+    offs = np.cumsum([0] + [len(v) for v, _ in meshes])
+    return weld(np.concatenate([v for v, _ in meshes]), np.concatenate([f + offs[i] for i, (_, f) in enumerate(meshes)]))
+
+
+def lod_chain(tris: list[int]) -> list[int]:
+    """
+    Which of a model's own levels (their triangle counts, finest first) become the pack's: full = the finest whole,
+    coarse = the next one with fewer triangles than the finest, far = the first after that with at least FAR_MIN
+    triangles (else the next one). Fewer than three: the rest are simplified (`build_lods`).
+    """
+    chain = [0]
+    rest = [k for k in range(1, len(tris)) if tris[k] < tris[0]]
+    if rest:
+        chain.append(rest[0])
+        after = [k for k in rest[1:] if tris[k] < tris[rest[0]]]
+        far = [k for k in after if tris[k] >= FAR_MIN]
+        chain += far[:1] or after[:1]
+    return chain
+
+
+def build_lods(levels: list[list[tuple[np.ndarray, np.ndarray]]], budgets: tuple = BUDGETS) -> Built:
+    """
+    The pack's three levels from a model's own (each a list of meshes, finest first; `lod_chain`): the game's levels
+    whole, welded; a missing one simplified from the level before. Every level split in parts of at most VERT_CAP
+    vertices.
+    """
+    merged = [_merge(level) for level in levels]
+    chain = lod_chain([len(f) for _, f in merged])
+    lods: list[Lod] = []
+    last = None
+    for k, budget in enumerate(budgets):
+        if k < len(chain):
+            src, (v, f), simplified = chain[k], merged[chain[k]], False
+        else:
+            src, (v, f) = lods[-1].source, last
+            target = min(len(f), max(FAR_MIN, min(budget or len(f), len(f) // 3)))
+            simplified = target < len(f)
+            if simplified:
+                sv, sf = simplify(v, f, target)
+                # Decimation lands a little under its target: never under the far level's floor.
+                ask = target
+                while len(sf) < min(target, FAR_MIN) and ask < len(f):
+                    ask = min(len(f), ask + max(2, FAR_MIN - len(sf)))
+                    sv, sf = simplify(v, f, ask)
+                v, f = sv, sf
+        last = (v, f)
+        parts = split(v, f)
+        lods.append(Lod(parts, sum(len(pf) for _, pf in parts.values()), simplified, src))
     return Built(lods)
+
+
+def part_order(name: str) -> tuple[int, int]:
+    """`hull`, `hull.2`, ..., then the other parts in PARTS order."""
+    base, _, n = name.partition(".")
+    return (PARTS.index(base) if base in PARTS else len(PARTS), int(n) if n.isdigit() else 1)
 
 
 class _Bin:
@@ -129,9 +219,7 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> 
 
     for k, lod in enumerate(built.lods):
         li = add_node(f"lod{k}", 0, extras={"sourceLod": lod.source, "simplified": lod.simplified, "triangles": lod.tris})
-        for part in PARTS:
-            if part not in lod.parts:
-                continue
+        for part in sorted(lod.parts, key=part_order):
             v, f = lod.parts[part]
             ex = None
             if part == "turret" and "turret" in built.pivots:
@@ -172,7 +260,7 @@ def unit_entry(uid: str, built: Built, *, kind: str, domain: str, anchor: str = 
         "file": f"{uid}.glb", "name": name, "aliases": aliases or [], "kind": kind, "domain": domain, "type": type_word,
         "anchor": anchor, "box": [*map(float, lo), *map(float, hi)],
         "length": round(float(hi[0] - lo[0]), 3), "width": round(float(hi[2] - lo[2]), 3),
-        "height": round(float(hi[1] - lo[1]), 3), "parts": [p for p in PARTS if p in built.lods[0].parts],
+        "height": round(float(hi[1] - lo[1]), 3), "parts": sorted(built.lods[0].parts, key=part_order),
         "pivots": built.pivots, "tris": [lod.tris for lod in built.lods],
         "key": hashlib.sha1(source_key.encode()).hexdigest()[:16], **more,
     }

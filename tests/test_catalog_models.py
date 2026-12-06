@@ -90,12 +90,9 @@ def test_some_models_keep_the_pack(tmp_path):
     assert modelpack.read_units(tmp_path / "none") == {}
 
 
-def test_collect_and_items_on_body():
+def test_collect():
     wanted = models.collect(files(), "")
     assert [w["id"] for w in wanted] == ["axe", "creep_badguys_melee"]
-    lo, hi = np.array([-0.5, 0, -0.5]), np.array([0.5, 2, 0.5])
-    assert models._held(np.array([[0.2, 1.0, 0], [0.4, 1.6, 0.1]]), lo, hi)
-    assert not models._held(np.array([[0.0, 0.0, 0], [1.2, 0.1, 0.1]]), lo, hi)  # lying on the ground
 
 
 def test_figure_frame_and_pack(tmp_path):
@@ -103,7 +100,7 @@ def test_figure_frame_and_pack(tmp_path):
     assert np.allclose(models.to_figure(np.array([[1.0, 2.0, 3.0]]), 2.0), [[6.0, 4.0, -2.0]])
     v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 0]], float)
     f = np.array([[0, 1, 2], [0, 2, 3], [4, 2, 3]])
-    built = modelpack.build_lods({"hull": (v, f)}, (100, 50, 20))
+    built = modelpack.build_lods([[(v, f)]])
     assert len(built.lods[0].parts["hull"][0]) == 4  # the seam vertex welded
     modelpack.write_unit_glb(tmp_path / "u.glb", built, {"unit": "u"}, {"source": "t"})
     entry = modelpack.unit_entry("u", built, kind="hero", domain="person", name="U", source_key="k")

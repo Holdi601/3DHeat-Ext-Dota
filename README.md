@@ -56,7 +56,7 @@ the folder you will run the commands in. No Git is needed.
    installs gem-dota, the replay parser it reads replays with):
 
    ```bash
-   python -m pip install https://github.com/Holdi601/3DHeat-Ext-Dota/archive/refs/tags/v0.6.0.zip
+   python -m pip install https://github.com/Holdi601/3DHeat-Ext-Dota/archive/refs/tags/v0.7.0.zip
    ```
 
 2. In the folder with `Source2Viewer-CLI.exe`, check that everything is found,
@@ -185,6 +185,15 @@ viewer recognises the map by its parts, keeps it in its level library, and its
 
 The 3DHeat Watcher's `dota-map` command runs this tool when it is installed,
 so `python -m heat3d_watch dota-map -o dota.glb` does the same.
+
+### The model pack
+
+`heat3d-dota-maps models` writes each hero (with its default items, in its idle pose) and each unit as a `.glb`
+with three levels of detail taken from the model itself: `lod0` the model's finest level whole, `lod1` its own
+next level, `lod2` its next level with at least 600 triangles. Only a level the model lacks is simplified from the
+one before (lane creeps, neutrals and buildings have one level). Items sit on the hero's bones as in the game; a
+part over 65,000 vertices is split. The pack stays on your machine.
+[Catalogue and models](https://holdi601.github.io/3DHeat-Ext-Dota/catalog-models.html).
 
 ### Replays
 

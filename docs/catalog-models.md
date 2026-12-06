@@ -24,11 +24,26 @@ an ultimate, and its cooldown, mana cost and cast range per level. The viewer
 uses it to name, group and filter what a match holds.
 
 **`models`** exports each hero (with its default items) and each unit that
-has a model, poses it at the first frame of its idle animation, simplifies it
-to three levels of detail and writes one `.glb` per unit with a
-`model-pack.json` index. The viewer then draws these models in place of its
-own figures. `--only axe pudge` builds just those and keeps the others in the
-index.
+has a model, poses it at the first frame of its idle animation and writes one
+`.glb` per unit with a `model-pack.json` index. The viewer then draws these
+models in place of its own figures. `--only axe pudge` builds just those and
+keeps the others in the index.
+
+Each `.glb` holds three levels of detail, taken from the model itself:
+
+- **near (`lod0`)**: the model's finest level, whole, with all its default
+  items - nothing simplified or left out;
+- **middle (`lod1`)**: the model's own next level (most heroes and their items
+  have one), posed the same way;
+- **far (`lod2`)**: the model's next level with at least 600 triangles.
+
+Only where the model has no such level is one made by simplifying the level
+before to about a third (no fewer than 600 triangles, at most 12,000 for
+`lod1` and 1,500 for `lod2`); lane creeps, neutrals and buildings have one
+level only. Items sit on the hero's own bones, as in the game, so a weapon is
+in the hand that holds it. A body group shows its first choice, as the game
+does without an item that changes it. A part over 65,000 vertices is split
+(`hull`, `hull.2`, ...).
 
 Both stay on your machine: the viewer reads them from there, and nothing is
 uploaded or shared.
