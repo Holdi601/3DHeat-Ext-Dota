@@ -10,6 +10,8 @@ under which licence; each package's own source is what counts, not this file.
 | gem-dota | MIT | a dependency, installed by pip: the Source 2 demo parser the replays are read through (github.com/whanyu1212/gem-dota); used as a library, none of its code is copied here |
 | pandas, protobuf, protoc-wheel-0, python-snappy, zstandard | BSD-3-Clause | what gem-dota brings, installed by pip |
 | cramjam, rich | MIT | what gem-dota brings, installed by pip |
+| Pillow | MIT-CMU (HPND) | a dependency, installed by pip: shrinking and encoding the base-colour textures |
+| scipy | BSD-3-Clause | a dependency, installed by pip: nearest-triangle lookups when the textures are put on the models |
 | pyarrow | Apache-2.0 | a dependency, installed by pip: writing Parquet (the replay tables) |
 | pytest | MIT | development only: the tests |
 | Source2Viewer CLI (ValveResourceFormat) | MIT | **not bundled**: the user downloads it from github.com/ValveResourceFormat/ValveResourceFormat and this tool runs it as a separate program to read the user's own installed Dota 2; none of its code is in this repository |

@@ -56,7 +56,8 @@ def cmd_layouts(args) -> int:
 def cmd_level(args) -> int:
     try:
         line = dota_map.export_map(args.map, args.out, game=args.game, source2viewer=args.source2viewer,
-                                   detail=args.detail, say=lambda text: print(text, file=sys.stderr))
+                                   detail=args.detail, say=lambda text: print(text, file=sys.stderr),
+                                   textures=not args.collision_only)
     except FileNotFoundError as e:
         print(f"heat3d-dota-maps: {e}", file=sys.stderr)
         return 2
@@ -140,6 +141,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("map", nargs="?", default="dota", help="the map's name as list prints it (default: dota) or the path to its .vpk")
     p.add_argument("-o", "--out", required=True, help="the .glb to write")
     where(p)
+    p.add_argument("--collision-only", action="store_true",
+                   help="the collision mesh, trees and buildings untextured (as before 0.8.0; small and quick)")
     p.add_argument("--detail", type=float, default=8.0,
                    help="buildings' vertex clustering cell in game units (default 8; 0 keeps every triangle)")
     p.set_defaults(run=cmd_level)

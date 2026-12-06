@@ -169,9 +169,9 @@ def test_status_lists_the_new_items(tmp_path, capsys):
     assert game["items"]["new"] == {"ability": ["axe_berserkers_call", "creep_slam"]}
 
 def test_maps_output_unchanged():
-    """Levels extracted by heat3d-dota-maps 0.2.0 - 0.4.0 stay current: same folder, outputs and output version."""
+    """Same folder and outputs; levels written before 0.8.0 (untextured) are outdated, so the app offers them again."""
     g = S.SPEC.games[0]
-    assert (g.key, g.subdir, g.output_version) == ("dota", "dota", "0.2.0")
+    assert (g.key, g.subdir, g.output_version) == ("dota", "dota", "0.8.0")
     assert S.SPEC.has_maps() and S.SPEC.replays.extensions == (".dem",)
 
 

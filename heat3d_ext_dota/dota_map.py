@@ -458,16 +458,142 @@ def build(
 # ------------------------------------------------------------------ Source2Viewer
 
 
-def _run(tool: Path, vpk: Path, files: list[str], out: Path, extensions: str | None = None) -> subprocess.CompletedProcess:
-    """Source2Viewer decompiling `files` (paths or folders in the archive) to `out`; models as .glb."""
+def _run(tool: Path, vpk: Path, files: list[str], out: Path, extensions: str | None = None,
+         materials: bool = False, gameinfo: Path | None = None) -> subprocess.CompletedProcess:
+    """Source2Viewer decompiling `files` (paths or folders in the archive) to `out`; models as .glb (with
+    `materials`, their textures as PNGs beside them)."""
     args = [str(tool), "-i", str(vpk), "-d", "-f", ",".join(files), "-o", str(out)]
     # With a glTF format given, it exports models and leaves other resources undecompiled.
     args += ["-e", extensions] if extensions else ["--gltf_export_format", "glb"]
+    if materials and not extensions:
+        args.append("--gltf_export_materials")
+    if gameinfo is not None:
+        args += ["--game", str(gameinfo)]  # the shared materials and textures in the game's other archives
     return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 def _vmdl_c(model: str) -> str:
     return model[:-5] + ".vmdl_c" if model.endswith(".vmdl") else model + "_c"
+
+
+#: The level's look: what `map` writes since 0.8.0 (the world as the game draws it, in its textures).
+LEVEL_FORMAT = 2
+#: Trunk and crown of a tree drawn as its turned solid when its model's materials do not say (sRGB).
+TREE_COLOURS = ((0.36, 0.27, 0.18), (0.27, 0.36, 0.16))
+
+
+def textured_level(
+    world: Path,
+    terrain: list[tuple[str, np.ndarray, np.ndarray]],
+    entities: list[Entity],
+    models: dict[str, tuple[np.ndarray, np.ndarray] | None],
+    model_docs: dict[str, tuple[dict, bytes]],
+    images,
+    out: str | Path,
+    detail: float = 8.0,
+    say: Callable[[str], None] = lambda _: None,
+) -> tuple[Level, dict]:
+    """
+    The level as the game draws it: the map's world render (terrain in its
+    painted layers, cliffs, props, water) and the buildings in their
+    materials (scene 0); trees as their turned solids in their crown and trunk
+    colours; the collision mesh by surface as before in a second scene named
+    `collision`.
+    """
+    from . import s2tex
+
+    w = s2tex.Writer(GENERATOR)
+    stats: dict = {"drawn": 0, "textured": 0}
+    doc, blob = glb.read(world)
+    pieces, looks = s2tex.world_parts(doc, blob, images, GROUND, stats=stats)
+    del doc, blob
+    # Buildings and trees come on top (about 0.3M triangles): the world gets the rest of the budget.
+    pieces = s2tex.thin(pieces, looks, s2tex.LEVEL_BUDGET - 500_000, stats=stats)
+
+    def emit(name, pos_game, tris, uv, col, look):
+        mat = w.material(look, images)
+        w.part(name, to_viewer(pos_game), tris, uv if look.image is not None else None, col, mat)
+        stats["drawn"] += len(tris)
+        stats["textured"] += len(tris) if look.image is not None else 0
+
+    for (cls, key), piece in sorted(pieces.items()):
+        pos, tris, uv, col = piece.arrays()
+        emit(f"{cls}:{looks[key].name}", to_game(pos.astype(np.float64)), tris, uv, col, looks[key])
+
+    painters: dict[str, object] = {}
+
+    def painter(model: str):
+        if model not in painters:
+            p = None
+            if model in model_docs:
+                p = s2tex.Painter(images)
+                d, b = model_docs[model]
+                keep = lambda n: not OTHER_STATE.search(n.rsplit(".", 1)[-1])  # noqa: E731
+                p.add_glb(d, b, to_game, keep)
+                if p.empty:
+                    p = None
+            painters[model] = p
+        return painters[model]
+
+    level = build(terrain, [], {}, detail=detail)  # the collision mesh's parts, for the second scene
+    trees = buildings = 0
+    missing: set[str] = set()
+    built: dict[tuple[str, int], s2tex.Piece] = {}
+    thinned: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    tree_shapes: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    for e in entities:
+        mesh = models.get(e.model)
+        if e.classname != TREE and e.classname not in BUILDINGS:
+            continue
+        if mesh is None:
+            missing.add(e.model or e.classname)
+            continue
+        pt = painter(e.model)
+        if e.classname == TREE:
+            if e.model not in tree_shapes:
+                v, t = lathe(mesh[0])
+                col = np.zeros((len(v), 3), np.float32)
+                z = v[:, 2]
+                crown = z > z.min() + 0.3 * (z.max() - z.min())
+                col[~crown], col[crown] = TREE_COLOURS
+                if pt is not None:
+                    # The colour of the model's nearest material: leaves on the crown, bark on the trunk.
+                    fl = pt.face_looks(v, t)
+                    for k in range(3):
+                        col[t[:, k]] = np.array([pt.looks[li].color for li in fl], np.float32)
+                tree_shapes[e.model] = (v, t, col)
+            v, t, col = tree_shapes[e.model]
+            built.setdefault(("structure:tree", -1), s2tex.Piece()).add(e.place(v), t, None, col)
+            trees += 1
+            continue
+        part = f"structure:{BUILDINGS[e.classname]}"
+        if e.model not in thinned:
+            thinned[e.model] = cluster(mesh[0], mesh[1], detail)
+        v, t = thinned[e.model]
+        buildings += 1
+        if pt is None:
+            built.setdefault((part, -1), s2tex.Piece()).add(e.place(v), t, None, np.full((len(v), 3), 0.6, np.float32))
+            continue
+        for li, pv, pf, puv in pt.paint(v, t):
+            look = pt.looks[li]
+            key = (part, id(look))
+            looks[key] = look
+            built.setdefault(key, s2tex.Piece()).add(e.place(pv.astype(np.float64)), pf, puv,
+                                                     np.tile(np.array(look.color, np.float32), (len(pv), 1)))
+    for (part, lid), piece in sorted(built.items(), key=lambda kv: (kv[0][0], str(kv[0][1]))):
+        pos, tris, uv, col = piece.arrays()
+        look = looks.get((part, lid)) or s2tex.Look(name=part.split(":", 1)[1], color=tuple(col.mean(0).tolist()))
+        emit(part, pos.astype(np.float64), tris, uv, col, look)
+    for name, p, t in level.parts:
+        w.flat_part(name, p, t, scene=1)
+    w.scenes[0]["name"] = "level"
+    if len(w.scenes) > 1:
+        w.scenes[1]["name"] = "collision"
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    w.write(out, extras={"heat3dLevelFormat": LEVEL_FORMAT})
+    stats.update(trees=trees, buildings=buildings, images=len(images.blobs),
+                 image_mb=sum(len(b) for b, _ in images.blobs) / 1e6, failed=len(images.failed))
+    return Level(level.parts, trees, buildings, sorted(missing)), stats
 
 
 def export_map(
@@ -477,8 +603,10 @@ def export_map(
     source2viewer: str | None = None,
     detail: float = 8.0,
     say: Callable[[str], None] = lambda _: None,
+    textures: bool = True,
 ) -> str:
-    """Writes the map's level to `out`; returns a line saying what it holds."""
+    """Writes the map's level to `out`; returns a line saying what it holds. Without `textures`, the collision mesh,
+    trees and buildings untextured, as before 0.8.0."""
     folder = game_folder(game)
     vpk = find_vpk(name, folder)
     tool = find_source2viewer(source2viewer)
@@ -505,11 +633,35 @@ def export_map(
         if wanted:
             say(f"reading {len(wanted)} models from pak01_dir.vpk")
             pak = folder / "pak01_dir.vpk"
-            run = _run(tool, pak, [_vmdl_c(m) for m in wanted], tmp / "models")
+            run = _run(tool, pak, [_vmdl_c(m) for m in wanted], tmp / "models", materials=textures)
+            model_docs: dict[str, tuple[dict, bytes]] = {}
             for m in wanted:
                 stem_path = tmp / "models" / Path(m).with_suffix(".glb")
                 if stem_path.exists():
-                    models[m] = model_mesh(glb.meshes(*glb.read(stem_path)))
+                    model_docs[m] = glb.read(stem_path)
+                    models[m] = model_mesh(glb.meshes(*model_docs[m]))
+        if textures:
+            from . import s2tex
+
+            say(f"reading {stem}'s world as the game draws it, with its materials")
+            (tmp / "world").mkdir()
+            gi = folder / "gameinfo.gi"
+            run = _run(tool, vpk, [f"maps/{stem}/world.vwrld_c"], tmp / "world", materials=True,
+                       gameinfo=gi if gi.exists() else None)
+            world = next(iter((tmp / "world").rglob("world.glb")), None)
+            if run.returncode != 0 or world is None:
+                raise RuntimeError(f"Source2Viewer did not export {stem}'s world:\n{run.stdout[-800:]}{run.stderr[-800:]}")
+            images = s2tex.Images(tmp, s2tex.LEVEL_SIDE)
+            level, stats = textured_level(world, terrain, entities, models, model_docs if wanted else {}, images, out,
+                                          detail, say)
+            line = (f"{out}: {stem}, {stats['drawn']:,} triangles drawn ({stats['textured']:,} textured, "
+                    f"{stats['images']} images, {stats['image_mb']:.1f} MB); {level.trees:,} trees, "
+                    f"{level.buildings:,} buildings")
+            if stats["failed"]:
+                line += f"; {stats['failed']} textures not decoded"
+            if level.missing:
+                line += f"; {len(level.missing)} model(s) not found, left out: {', '.join(level.missing[:5])}"
+            return line
     level = build(terrain, entities, models, detail=detail)
     if not level.parts:
         raise RuntimeError(f"{stem}'s collision mesh has nothing but clip brushes")

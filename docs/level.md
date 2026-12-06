@@ -22,6 +22,41 @@ of the 3DHeat Watcher are drawn in. Code:
 | `--game FOLDER` | the `dota 2 beta` folder or its `game\dota` folder, when Dota 2 is in no Steam library |
 | `--source2viewer EXE` | Source2Viewer's CLI, when it is not found on its own ([list](list.md) says where it looks) |
 | `--detail UNITS` | the buildings' vertex clustering cell in game units (default 8; 0 keeps every triangle) |
+| `--collision-only` | the level as before 0.8.0: the collision mesh, trees and buildings, untextured |
+
+## In the game's textures (since 0.8.0)
+
+The level's first glTF scene - what the viewer draws - is the map as the game
+draws it. Source2Viewer exports `maps/<map>/world.vwrld_c` with
+`--gltf_export_materials` and `--game <dota>\gameinfo.gi`: the render meshes,
+every texture as a PNG, and each material's own parameters in the glTF
+material's `extras.vmat`. From those
+([`heat3d_ext_dota/s2tex.py`](https://github.com/Holdi601/3DHeat-Ext-Dota/blob/main/heat3d_ext_dota/s2tex.py)):
+
+- **Base colour**: the material's colour texture (`g_tColor`) times its tint
+  (`g_vColorTint`, through `g_tTintMask` where it has `F_TINT_MASK`), at most
+  512 px, JPEG quality 85 (PNG where alpha is cut out), stored once.
+  Foliage the map tints per prop, white in its texture, is drawn leaf green.
+- **The terrain** (`multiblend`, four layers painted per vertex: `TEXCOORD1`
+  holds the amounts of layers 1-3 over layer 0): each triangle in the layer
+  that wins at its corners, each layer in its own texture at its own scale
+  and turn (`g_flTexCoordScale<n>`, `g_flTexCoordRotate<n>`); the true blend
+  of the four, times the painted tint (`TEXCOORD3`), in the vertex colour.
+- **Alpha**: `F_ALPHA_TEST` with alpha in the texture is glTF `MASK` at
+  `g_flAlphaTestReference`; decals `MASK` lifted 1/2 unit off their surface.
+  Additive effects, decals tinted per placement and the black void are left
+  out. Water is `water:<material>`, in its colour.
+- **Buildings**: their models' materials, put onto the thinned building by
+  the nearest triangle of the full model. **Trees**: the turned solids as
+  before, crown and trunk in the colours of the model's leaves and bark.
+- Every primitive carries `COLOR_0` (sRGB, unsigned bytes): the material's
+  colour, which a far or untextured draw shows.
+- Over 5 million triangles, the biggest props (more than 20,000 triangles,
+  not terrain) lose the same share: foliage whole cards at a time, solid
+  props by quadric simplification with their texture positions taken from the
+  nearest original triangle.
+- The collision mesh, split as below, is the second scene, named
+  `collision`; the asset's `extras.heat3dLevelFormat` is 2.
 
 ## Loading it in the viewer
 

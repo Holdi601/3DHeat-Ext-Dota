@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import struct
+
 import math
 import subprocess
 from pathlib import Path
@@ -254,10 +257,12 @@ def fake_source2viewer(calls):
     flat = quad([-2000, -2000, 0], [2000, -2000, 0], [2000, 2000, 0], [-2000, 2000, 0])
     tree = np.array([[0, 0, 0], [40, 0, 50], [0, 40, 100]], float)
 
-    def run(tool, vpk, files, out, extensions=None):
+    def run(tool, vpk, files, out, extensions=None, materials=False, gameinfo=None):
         calls.append((vpk.name, files, extensions))
         out = Path(out)
-        if files == ["maps/dota/world_physics.vmdl_c"]:
+        if files == ["maps/dota/world.vwrld_c"]:
+            world_export(out)
+        elif files == ["maps/dota/world_physics.vmdl_c"]:
             glb.write(out.parent / "world_physics_physics.glb", [("physics_group", gl(flat[0]), flat[1])])
             glb.write(out, [])
         elif extensions == "vents_c":
@@ -271,12 +276,71 @@ def fake_source2viewer(calls):
     return run
 
 
-def test_export_writes_the_level(install, tmp_path, monkeypatch):
+def world_export(out: Path) -> None:
+    """A world as Source2Viewer exports it with materials: one textured ground quad, its texture as a PNG beside."""
+    from PIL import Image
+
+    folder = out / "maps" / "dota"
+    folder.mkdir(parents=True)
+    Image.new("RGBA", (4, 4), (120, 160, 60, 255)).save(folder / "grass_color.png")
+    pts, tris = quad([-2000, -2000, 0], [2000, -2000, 0], [2000, 2000, 0], [-2000, 2000, 0])
+    pos = gl(pts).astype(np.float32)
+    uv = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32)
+    idx = np.asarray(tris, np.uint32).ravel()
+    blob = pos.tobytes() + uv.tobytes() + idx.tobytes()
+    doc = {
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "n0_lr0_terrain", "mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2, "material": 0}]}],
+        "materials": [{"name": "grass", "extras": {"vmat": {"Name": "materials/grass.vmat",
+                                                            "ShaderName": "global_lit_simple.vfx",
+                                                            "TextureParams": {"g_tColor": "grass_color.vtex"}}}}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC2"},
+            {"bufferView": 2, "componentType": 5125, "count": len(idx), "type": "SCALAR"},
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 48},
+            {"buffer": 0, "byteOffset": 48, "byteLength": 32},
+            {"buffer": 0, "byteOffset": 80, "byteLength": len(idx) * 4},
+        ],
+        "buffers": [{"byteLength": len(blob)}],
+    }
+    text = json.dumps(doc).encode()
+    text += b" " * (-len(text) % 4)
+    blob += b"\0" * (-len(blob) % 4)
+    (folder / "world.glb").write_bytes(struct.pack("<III", 0x46546C67, 2, 28 + len(text) + len(blob))
+                                       + struct.pack("<II", len(text), 0x4E4F534A) + text
+                                       + struct.pack("<II", len(blob), 0x004E4942) + blob)
+
+
+def test_export_writes_the_level_in_its_textures(install, tmp_path, monkeypatch):
     folder, tool = install
     calls = []
     monkeypatch.setattr(m, "_run", fake_source2viewer(calls))
     out = tmp_path / "out" / "dota.glb"
     line = m.export_map("dota", out, game=str(folder), source2viewer=str(tool))
+    assert "1 trees, 0 buildings" in line and "1 textured" not in line and "textured" in line
+    doc, blob = glb.read(out)
+    names = [n for n, _, _ in glb.meshes(doc, blob)]
+    assert names == ["ground:grass", "structure:tree"]
+    assert doc["images"][0]["mimeType"] == "image/jpeg"
+    grass = doc["meshes"][0]["primitives"][0]
+    assert "TEXCOORD_0" in grass["attributes"] and "COLOR_0" in grass["attributes"]
+    tree = doc["meshes"][1]["primitives"][0]
+    assert "COLOR_0" in tree["attributes"] and "TEXCOORD_0" not in tree["attributes"]
+    # The collision mesh, as levels before 0.8.0 drew it, is kept in its own scene.
+    assert [n for n, _, _ in glb.meshes(doc, blob, scene=glb.scene_named(doc, "collision"))] == ["ground:terrain"]
+    assert doc["asset"]["extras"]["heat3dLevelFormat"] == m.LEVEL_FORMAT
+
+
+def test_export_writes_the_level(install, tmp_path, monkeypatch):
+    folder, tool = install
+    calls = []
+    monkeypatch.setattr(m, "_run", fake_source2viewer(calls))
+    out = tmp_path / "out" / "dota.glb"
+    line = m.export_map("dota", out, game=str(folder), source2viewer=str(tool), textures=False)
     assert "1 trees, 0 buildings" in line and "1 model(s) not found" in line and "tower_a" in line
     assert [c[0] for c in calls] == ["dota.vpk", "dota.vpk", "pak01_dir.vpk"]
     assert calls[2][1] == ["models/test/tower_a.vmdl_c", "models/test/tree_a.vmdl_c"]

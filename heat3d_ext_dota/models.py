@@ -53,12 +53,13 @@ class Rig:
 
 
 def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None, idle: str = "",
-          skip: set[str] | frozenset = frozenset()) -> tuple[list[tuple[np.ndarray, np.ndarray]], Rig]:
+          skip: set[str] | frozenset = frozenset(), paint=None) -> tuple[list[tuple[np.ndarray, np.ndarray]], Rig]:
     """
     Every mesh of a glTF export in its idle pose (the first frame of the animation `idle`, else of one named like an
     idle, else the bind pose), in glTF metres. `pose` gives joints' world matrices by name (a hero's, for its items,
     which share the hero's bones): a joint the hero has follows the hero, the item's own others keep its pose.
-    `skip`: render meshes left out (the export names a mesh node `<model>.<mesh>`).
+    `skip`: render meshes left out (the export names a mesh node `<model>.<mesh>`). `paint(positions, triangles,
+    primitive)` is called for every mesh kept, posed (the materials, s2tex.Painter).
     """
     nodes = doc.get("nodes", [])
     local = [list(_trs(n)) for n in nodes]
@@ -124,6 +125,8 @@ def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None, 
                 m = chain(local, world, i)
                 p = p @ m[:3, :3].T + m[:3, 3]
             meshes.append((p, t))
+            if paint is not None:
+                paint(p, t, prim)
     return meshes, rig
 
 
@@ -210,28 +213,45 @@ def decompile(tool: Path, pak: Path, models: list[str], out: Path) -> dict[str, 
     return infos
 
 
-def export(tool: Path, pak: Path, models: list[str], out: Path, idles: dict[str, str] | None = None) -> None:
-    """Source2Viewer exporting `models` (their finest level, with their idle animations) to `out` as .glb, in batches."""
+def export(tool: Path, pak: Path, models: list[str], out: Path, idles: dict[str, str] | None = None,
+           materials: bool = True) -> None:
+    """Source2Viewer exporting `models` (their finest level, with their idle animations) to `out` as .glb, in batches;
+    with `materials`, their textures as PNGs beside them (s2tex reads them)."""
     for k in range(0, len(models), 40):
         batch = models[k:k + 40]
         names = sorted({(idles or {}).get(m) for m in batch} - {None, ""} | {"idle", "idle_anim", "idle1", "idle_loop"})
         _run([str(tool), "-i", str(pak), "-d", "-f", ",".join(_vmdl_c(m) for m in batch), "-o", str(out),
-              "--gltf_export_format", "glb", "--gltf_export_animations", "--gltf_animation_list", ",".join(names)])
+              "--gltf_export_format", "glb", "--gltf_export_animations", "--gltf_animation_list", ",".join(names),
+              *(["--gltf_export_materials"] if materials else [])])
 
 
 def _glb_of(out: Path, model: str) -> Path:
     return out / Path(model).with_suffix(".glb")
 
 
-def model_lods(gl: Path, dec: Path, model: str, info: vmdl.ModelInfo | None, pose: dict | None = None
-               ) -> tuple[list[list[tuple[np.ndarray, np.ndarray]]], Rig]:
+def model_lods(gl: Path, dec: Path, model: str, info: vmdl.ModelInfo | None, pose: dict | None = None,
+               painter=None, scale: float = 1.0) -> tuple[list[list[tuple[np.ndarray, np.ndarray]]], Rig]:
     """
     A model's own levels of detail, finest first, each as its meshes posed (glTF metres): the finest from the glTF
     export, whole; the coarser ones from the decompiled render meshes, posed by the same skeleton. A level whose mesh
     files are missing ends the list. `pose`: the hero's joints, for an item.
     """
     doc, blob = glb.read(_glb_of(gl, model))
-    fine, rig = posed(doc, blob, pose=pose, idle=info.idle if info else "", skip=info.hidden if info else frozenset())
+    paint = None
+    if painter is not None and doc.get("materials"):
+        from . import s2tex
+
+        stems = s2tex.uri_stems(doc)
+
+        def paint(p, t, prim):
+            mi = prim.get("material")
+            li = painter.look_of(doc["materials"][mi] if mi is not None else None, stems[mi] if mi is not None else None)
+            at = prim["attributes"]
+            uv = (glb._accessor(doc, blob, at["TEXCOORD_0"])[:, :2].astype(np.float32) if "TEXCOORD_0" in at
+                  else np.zeros((len(p), 2), np.float32))
+            painter.add(to_figure(p, scale), t, s2tex._uv(uv, painter.looks[li]), li)
+    fine, rig = posed(doc, blob, pose=pose, idle=info.idle if info else "", skip=info.hidden if info else frozenset(),
+                      paint=paint)
     lods = [[(p, t) for p, t in fine if len(t)]]
     for names in (info.lods[1:] if info else []):
         level = []
@@ -248,17 +268,19 @@ def model_lods(gl: Path, dec: Path, model: str, info: vmdl.ModelInfo | None, pos
     return lods, rig
 
 
-def unit_lods(gl: Path, dec: Path, w: dict, infos: dict[str, vmdl.ModelInfo]) -> list[list[tuple[np.ndarray, np.ndarray]]]:
+def unit_lods(gl: Path, dec: Path, w: dict, infos: dict[str, vmdl.ModelInfo], painter=None
+              ) -> list[list[tuple[np.ndarray, np.ndarray]]]:
     """
     A hero's or unit's own levels of detail, each its model's level with its default items' (an item with fewer
     levels keeps its coarsest), in glTF metres. Items share the hero's bones (the game merges them onto the hero's
     skeleton), so they are posed by the hero's idle.
     """
-    body, rig = model_lods(gl, dec, w["model"], infos.get(w["model"]))
+    sc = w.get("scale", 1.0)
+    body, rig = model_lods(gl, dec, w["model"], infos.get(w["model"]), painter=painter, scale=sc)
     parts = [body]
     for item in w["items"]:
         if _glb_of(gl, item).exists():
-            parts.append(model_lods(gl, dec, item, infos.get(item), pose=rig.world)[0])
+            parts.append(model_lods(gl, dec, item, infos.get(item), pose=rig.world, painter=painter, scale=sc)[0])
     count = max(len(p) for p in parts)
     return [[m for p in parts for m in p[min(k, len(p) - 1)]] for k in range(count)]
 
@@ -321,13 +343,22 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
         infos = decompile(tool, pak, models, tmp / "d")
         say(f"exporting {len(models)} models")
         export(tool, pak, models, tmp / "m", {m: i.idle for m, i in infos.items()})
+        from . import s2tex
+
+        images = s2tex.Images(tmp / "m", s2tex.MODEL_SIDE)
         units: dict[str, dict] = {}
         failed = []
         for w in wanted:
             if not _glb_of(tmp / "m", w["model"]).exists():
                 failed.append(w["id"])
                 continue
-            game = [[(to_figure(p, w["scale"]), t) for p, t in level] for level in unit_lods(tmp / "m", tmp / "d", w, infos)]
+            painter = s2tex.Painter(images)
+            try:
+                lods = unit_lods(tmp / "m", tmp / "d", w, infos, painter)
+            except Exception as ex:  # noqa: BLE001 - materials that do not read: the model in one colour
+                say(f"  {w['id']}: materials not read ({ex})")
+                painter, lods = None, unit_lods(tmp / "m", tmp / "d", w, infos)
+            game = [[(to_figure(p, w["scale"]), t) for p, t in level] for level in lods]
             if not game[0]:
                 failed.append(w["id"])
                 continue
@@ -336,7 +367,8 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
             asset = {"source": source, "version": 1, "game": GAME, "gameBuild": build, "unit": w["id"], "scale": 1}
             meta = {"unit": w["id"], "kind": w["kind"], "domain": "person",
                     "anchor": "ground", "pivots": {}}
-            modelpack.write_unit_glb(out_dir / f"{w['id']}.glb", built, meta, asset)
+            modelpack.write_unit_glb(out_dir / f"{w['id']}.glb", built, meta, asset,
+                                     None if painter is None or painter.empty else painter)
             units[w["id"]] = modelpack.unit_entry(
                 w["id"], built, kind=w["kind"], domain=meta["domain"], name=w["name"], aliases=w["aliases"],
                 type_word=w["type"], source_key=key, model=w["model"], items=w["items"], modelScale=w["scale"])

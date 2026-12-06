@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.0
+
+The map and the model pack in the game's materials.
+
+- `level`: the map as the game draws it - the world's render meshes (terrain, cliffs, props, foliage, water) in
+  their base colour textures, read from each material's own parameters (`g_tColor` times `g_vColorTint`, through
+  its tint mask), shrunk to 512 px, JPEG (PNG where alpha is cut out), stored once. The terrain's four painted
+  layers (`multiblend`) put each triangle in the layer that wins it, each in its own texture, the true blend in
+  the vertex colour. Foliage is alpha-tested (glTF `MASK`), the buildings are in their materials, the trees' turned
+  solids in their crown and trunk colours. Every primitive carries the material's colour as `COLOR_0` (sRGB).
+  Additive effects, decals tinted per placement and the black void are left out. Over 5 million triangles the
+  biggest props are thinned (foliage by whole cards). The collision mesh is kept as before in a second glTF scene
+  named `collision`; `--collision-only` writes the level as before.
+- The level is bigger: about 270 MB (before 59 MB). A level written by an older version shows as outdated in the
+  app (`output_version` 0.8.0).
+- `models`: every hero, unit and building in its materials (default items as before): one primitive per material
+  with its base colour texture (up to 1024 px, the same image on all three levels of detail) and the material's
+  colour as `COLOR_0`. Materials flagged alpha-tested whose texture cuts nothing out are opaque (JPEG). The pack's
+  format (3) is part of every unit's key, so `models` rewrites an older pack by itself.
+- Source2Viewer is run with `--gltf_export_materials` (and `--game`, for the shared materials); Pillow and scipy are
+  new dependencies.
+
 ## 0.7.0
 
 The model pack as the game shows it: each model's own levels of detail, nothing cut down.

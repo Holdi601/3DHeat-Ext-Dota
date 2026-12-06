@@ -29,6 +29,13 @@ has a model, poses it at the first frame of its idle animation and writes one
 models in place of its own figures. `--only axe pudge` builds just those and
 keeps the others in the index.
 
+Since 0.8.0 every model is in its materials: each part is one glTF primitive
+per material, with the material's base colour texture (its `g_tColor` times
+its tint, at most 1024 px, JPEG - PNG where alpha is cut out - the same image
+on all three levels of detail) and the material's colour as `COLOR_0` (sRGB).
+A coarser level takes each triangle's material and texture position from the
+nearest triangle of the model.
+
 Each `.glb` holds three levels of detail, taken from the model itself:
 
 - **near (`lod0`)**: the model's finest level, whole, with all its default

@@ -33,8 +33,9 @@ FAR_MIN = 600
 #: The viewer packs a part's positions in 16 bits: a part holds at most this many vertices, a larger one is split in
 #: chunks `hull`, `hull.2`, ...
 VERT_CAP = 65000
-#: Changes with how levels are made, so packs written before are told apart (`unit_entry`'s key).
-FORMAT = 2
+#: Changes with how levels are made, so packs written before are told apart (`unit_entry`'s key). 3: the models'
+#: materials (base colour textures, material colours) are written.
+FORMAT = 3
 
 
 def weld(v: np.ndarray, f: np.ndarray, tol: float = 1e-5) -> tuple[np.ndarray, np.ndarray]:
@@ -182,7 +183,10 @@ class _Bin:
         if pad:
             self.chunks.append(b"\0" * pad)
             self.size += pad
-        self.views.append({"buffer": 0, "byteOffset": self.size, "byteLength": len(data), "target": target})
+        view = {"buffer": 0, "byteOffset": self.size, "byteLength": len(data)}
+        if target:
+            view["target"] = target
+        self.views.append(view)
         self.chunks.append(data)
         self.size += len(data)
         return len(self.views) - 1
@@ -200,15 +204,22 @@ class _Bin:
         return {"primitives": [{"attributes": {"POSITION": pa}, "indices": len(self.accessors) - 1, "mode": 4}]}
 
 
-def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> int:
+def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict, painter=None) -> int:
+    """Writes one unit. With `painter` (s2tex.Painter) every part of every level is drawn in the model's materials:
+    one primitive per material with its base colour texture and the material's colour per vertex."""
     b = _Bin()
+    mats = None
+    if painter is not None:
+        from .s2tex import Materials
+
+        mats = Materials(painter, b.add)
     meshes: list[dict] = []
     nodes: list[dict] = [{"name": "unit", "children": [], "extras": meta}]
 
-    def add_node(name: str, parent: int, v=None, f=None, extras=None) -> int:
+    def add_node(name: str, parent: int, v=None, f=None, extras=None, painted: bool = False) -> int:
         n: dict = {"name": name}
         if v is not None and len(f):
-            meshes.append(b.mesh(v, f))
+            meshes.append({"primitives": mats.primitives(b.accessors, v, f)} if painted and mats else b.mesh(v, f))
             n["mesh"] = len(meshes) - 1
         if extras:
             n["extras"] = extras
@@ -226,7 +237,7 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> 
                 ex = {"joint": "yaw", "pivot": built.pivots["turret"]}
             elif part == "gun" and "gun" in built.pivots:
                 ex = {"joint": "pitch", "pivot": built.pivots["gun"], "parent": "turret" if "turret" in built.pivots else None}
-            add_node(part, li, v, f, ex)
+            add_node(part, li, v, f, ex, painted=True)
     if built.dm:
         di = add_node("dm", 0)
         for name, v, f, extras in built.dm:
@@ -236,6 +247,8 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict) -> 
         "scene": 0, "scenes": [{"nodes": [0]}], "nodes": nodes, "meshes": meshes,
         "buffers": [{"byteLength": b.size}], "bufferViews": b.views, "accessors": b.accessors,
     }
+    if mats is not None:
+        mats.into(gltf)
     js = json.dumps(gltf, separators=(",", ":")).encode()
     js += b" " * ((-len(js)) % 4)
     binb = b"".join(b.chunks)
