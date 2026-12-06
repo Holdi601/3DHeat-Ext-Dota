@@ -276,6 +276,10 @@ def read_units(folder: Path) -> dict[str, dict]:
     return dict(units) if isinstance(units, dict) else {}
 
 
+#: Pack-wide settings a user (or the viewer's docs) may have put in the index: kept when it is written again.
+KEEP = ("scale",)
+
+
 def write_index(folder: Path, game: str, game_build: str, source: str, units: dict[str, dict]) -> Path:
     out = folder / "model-pack.json"
     for e in units.values():
@@ -283,6 +287,12 @@ def write_index(folder: Path, game: str, game_build: str, source: str, units: di
         e.setdefault("source", source)
     doc = {"format": "3dheat-model-pack", "version": 1, "game": game, "gameBuild": game_build, "source": source,
            "units": dict(sorted(units.items()))}
+    try:
+        old = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = {}
+    if isinstance(old, dict):
+        doc.update({k: old[k] for k in KEEP if k in old})
     tmp = out.with_suffix(".json.part")
     tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     tmp.replace(out)

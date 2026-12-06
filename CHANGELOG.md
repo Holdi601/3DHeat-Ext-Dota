@@ -12,6 +12,7 @@ The model pack as the game shows it: each model's own levels of detail, nothing 
   in their bind pose before.
 - No default item is left out any more: items sit on the hero's bones as in the game (Pudge's hook was dropped as
   "lying on the ground" in the bind pose). A body group shows its first choice only, as the game does.
+- A pack-wide `scale` in `model-pack.json` (set by hand) is kept when the pack is written again.
 - Source2Viewer runs hidden and at below-normal priority.
 
 ## 0.6.0

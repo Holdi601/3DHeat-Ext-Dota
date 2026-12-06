@@ -88,6 +88,11 @@ def test_some_models_keep_the_pack(tmp_path):
     modelpack.write_index(tmp_path, "dota", "1", "t", {"axe": {"file": "axe.glb"}})
     assert modelpack.read_units(tmp_path) == {"axe": {"file": "axe.glb", "gameBuild": "1", "source": "t"}}
     assert modelpack.read_units(tmp_path / "none") == {}
+    # A pack-wide scale put in the index by hand survives the next build.
+    doc = json.loads((tmp_path / "model-pack.json").read_text())
+    (tmp_path / "model-pack.json").write_text(json.dumps({**doc, "scale": 0.65}))
+    modelpack.write_index(tmp_path, "dota", "2", "t", {})
+    assert json.loads((tmp_path / "model-pack.json").read_text())["scale"] == 0.65
 
 
 def test_collect():
