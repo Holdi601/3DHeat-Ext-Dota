@@ -345,7 +345,12 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
         export(tool, pak, models, tmp / "m", {m: i.idle for m, i in infos.items()})
         from . import s2tex
 
-        images = s2tex.Images(tmp / "m", s2tex.MODEL_SIDE)
+        # Masks the glTF export leaves out (metal, specular), straight from the package.
+        docs = [glb.read(f)[0] for f in (tmp / "m").rglob("*.glb")]
+        have = {p.stem.lower() for p in (tmp / "m").rglob("*.png")}
+        s2tex.fetch(tool, [pak], s2tex.wanted_textures(docs), have, tmp / "m" / "more")
+        del docs
+        images = s2tex.Images(tmp / "m", s2tex.MODEL_SIDE, s2tex.MODEL_SURFACE_SIDE)
         units: dict[str, dict] = {}
         failed = []
         for w in wanted:

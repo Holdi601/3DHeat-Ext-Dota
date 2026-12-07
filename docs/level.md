@@ -55,8 +55,23 @@ material's `extras.vmat`. From those
   not terrain) lose the same share: foliage whole cards at a time, solid
   props by quadric simplification with their texture positions taken from the
   nearest original triangle.
+- **Surface maps** (since 0.9.0): the normal map (`g_tNormal`, the terrain
+  layers' `g_tNormal<n>`) as glTF `normalTexture` (tangent space; Source2Viewer
+  decodes it with green pointing to the image's top, glTF's convention, so it
+  is kept as it is; `g_flBumpStrength` is its `scale`), and a
+  `metallicRoughnessTexture` whose green is a roughness approximated from the
+  game's specular: the world's mask `g_tSpecular` (red) times
+  `g_flSpecularIntensity` (roughness = 1 - 0.9 x mask x intensity, at least
+  0.45), the heroes' and buildings' `g_tMasks2` (red the mask, alpha the
+  exponent times `g_flSpecularExponent`, turned into its GGX roughness), with
+  the metal in blue (the blue of `g_tMasks1`). At most 256 px, JPEG quality 90
+  without chroma subsampling. Flat normal maps are left out; what does not
+  vary is written as `roughnessFactor` / `metallicFactor`. The masks and
+  specular maps, which the glTF export leaves out, are read straight from the
+  game's packages.
 - The collision mesh, split as below, is the second scene, named
-  `collision`; the asset's `extras.heat3dLevelFormat` is 2.
+  `collision`; the asset's `extras.heat3dLevelFormat` is 3 (2 in 0.8.0,
+  without surface maps).
 
 ## Loading it in the viewer
 

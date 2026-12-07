@@ -142,3 +142,144 @@ def test_thinning_keeps_small_pieces_and_cuts_big_foliage_by_whole_cards(images)
     assert out[("structure", "small")] is small
     kept = out[("structure", "leaf")].arrays()[1]
     assert 10_000 <= len(kept) <= 16_000
+
+
+# --- surface maps (normal, metal/roughness) ---------------------------------------------------------------------
+
+
+def dome(size=64, alpha=None):
+    """A raised dome as a tangent-space normal map, green up (glTF), as Source2Viewer decodes the game's maps."""
+    y, x = np.mgrid[0:size, 0:size].astype(np.float64)
+    h = np.exp(-((x - size / 2) ** 2 + (y - size / 2) ** 2) / (2 * (size / 6) ** 2)) * size / 4
+    n = np.stack([-np.gradient(h, axis=1), np.gradient(h, axis=0), np.ones_like(h)], -1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    out = np.zeros((size, size, 4), np.uint8)
+    out[..., :3] = np.clip((n + 1) * 127.5 + 0.5, 0, 255).astype(np.uint8)
+    out[..., 3] = 255 if alpha is None else alpha
+    return out
+
+
+@pytest.fixture
+def surfaces(tmp_path):
+    png(tmp_path, "wall_color", solid((200, 100, 50)))
+    png(tmp_path, "wall_normal", dome(alpha=np.tile(np.linspace(0, 255, 64, dtype=np.uint8), (64, 1))))
+    PIL.fromarray(dome()[..., :3], "RGB").save(tmp_path / "gun_normal.png")  # no alpha: roughness elsewhere
+    rough = np.zeros((16, 16, 4), np.uint8)
+    rough[..., 0] = 64  # red: roughness 0.25 (weapons)
+    rough[:8, :, 1] = 255  # green: metal on the top half
+    rough[..., 3] = 255
+    png(tmp_path, "gun_rough", rough)
+    png(tmp_path, "flat_normal", solid((128, 128, 255), alpha=100))
+    ao = solid((255, 255, 255))
+    ao[:4] = 64
+    png(tmp_path, "wall_ao", ao)
+    spec = solid((0, 0, 0))
+    spec[:, :4, 0] = 255
+    png(tmp_path, "hero_masks1", np.dstack([np.zeros((8, 8, 2), np.uint8), np.full((8, 8), 255, np.uint8),
+                                            np.full((8, 8), 255, np.uint8)]))
+    png(tmp_path, "rock_spec", spec)
+    two = dome()
+    two[..., 2] = 0  # blue not stored (BC5)
+    png(tmp_path, "two_normal", two)
+    return s2tex.Images(tmp_path, 512, 32)
+
+
+def decoded(images, index):
+    return np.asarray(PIL.open(__import__("io").BytesIO(images.blobs[index][0])).convert("RGB"), np.float64)
+
+
+def curl(rgb):
+    """< 0: green points to the image's top (glTF's convention), > 0: down."""
+    n = rgb / 127.5 - 1
+    p, q = n[..., 0] / n[..., 2], n[..., 1] / n[..., 2]
+    return np.corrcoef(np.diff(p, axis=0)[:, :-1].ravel(), np.diff(q, axis=1)[:-1, :].ravel())[0, 1]
+
+
+def test_cs2_normal_map_keeps_green_up_and_its_alpha_is_the_roughness(surfaces):
+    look = s2tex.resolve(mat("wall", texs={"g_tColor": "wall_color", "g_tNormal": "wall_normal",
+                                           "g_tAmbientOcclusion": "wall_ao"}, floats={"g_flMetalness": 0.0}), surfaces)
+    s = look.surface
+    assert s.normal is not None and s.mr is not None and s.ao
+    n = decoded(surfaces, s.normal)
+    assert max(n.shape[:2]) == 32 and n[..., 2].mean() > 230
+    assert curl(n) < -0.1  # a dome stays a dome: no flip, no channel mixing (JPEG without chroma subsampling)
+    mr = decoded(surfaces, s.mr)
+    assert mr[:, 0, 1].mean() < 30 and mr[:, -1, 1].mean() > 225  # green: roughness from the normal's alpha
+    assert mr[..., 2].max() < 10  # blue: no metal
+    assert mr[:2, :, 0].mean() < 90 and mr[-2:, :, 0].mean() > 240  # red: occlusion
+    assert s.rough == pytest.approx(0.5, abs=0.05) and s.metal == 0.0
+
+
+def test_weapon_roughness_and_metal_come_from_its_metal_map(surfaces):
+    look = s2tex.resolve(mat("gun", "csgo_weapon.vfx", texs={"g_tColor": "wall_color", "g_tNormal": "gun_normal",
+                                                             "g_tMetalness": "gun_rough"}), surfaces)
+    mr = decoded(surfaces, look.surface.mr)
+    assert mr[..., 1].mean() == pytest.approx(64, abs=4)
+    assert mr[:6, :, 2].mean() > 240 and mr[-6:, :, 2].mean() < 15
+
+
+def test_flat_maps_become_constants_and_two_channel_maps_get_their_blue(surfaces):
+    look = s2tex.resolve(mat("plaster", "csgo_lightmappedgeneric.vfx", texs={
+        "g_tColor": "wall_color", "g_tLayer1NormalRoughness": "flat_normal"}, floats={"g_flMetalness": 1.0}), surfaces)
+    s = look.surface
+    assert s.normal is None and s.mr is None
+    assert s.rough == pytest.approx(100 / 255, abs=0.01) and s.metal == 1.0
+    two = s2tex.resolve(mat("bc5", "hero.vfx", texs={"g_tColor": "wall_color", "g_tNormal": "two_normal"}), surfaces)
+    assert decoded(surfaces, two.surface.normal)[..., 2].mean() > 230
+
+
+def test_dota_metal_mask_bump_strength_and_specular(surfaces):
+    hero = s2tex.resolve(mat("hero", "hero.vfx", ints={"F_MASKS_1": 1}, texs={
+        "g_tColor": "wall_color", "g_tNormal": "gun_normal", "g_tMasks1": "hero_masks1"}), surfaces)
+    assert hero.surface.metal == 1.0 and hero.surface.mr is None  # all metal: a constant
+    rock = s2tex.resolve(mat("rock", "global_lit_simple.vfx", ints={"F_NORMAL_MAP": 1, "F_SPECULAR": 1},
+                             floats={"g_flBumpStrength": 0.4, "g_flSpecularIntensity": 1.0},
+                             texs={"g_tColor": "wall_color", "g_tNormal": "gun_normal", "g_tSpecular": "rock_spec"}),
+                         surfaces)
+    assert rock.surface.scale == pytest.approx(0.4)
+    mr = decoded(surfaces, rock.surface.mr)
+    assert mr[:, :4, 1].mean() < mr[:, -4:, 1].mean()  # rougher where there is no specular
+
+
+def test_level_and_model_materials_carry_the_maps_and_coarse_levels_only_the_constants(tmp_path, surfaces):
+    look = s2tex.resolve(mat("wall", texs={"g_tColor": "wall_color", "g_tNormal": "wall_normal",
+                                           "g_tAmbientOcclusion": "wall_ao"}), surfaces)
+    w = s2tex.Writer("test")
+    tri = np.array([[0, 1, 2]], np.uint32)
+    pos = np.array([[0, 0, 0], [1, 0, 0], [0, 0, 1]], np.float32)
+    w.part("structure:wall", pos, tri, np.zeros((3, 2), np.float32), np.full((3, 3), 0.5, np.float32),
+           w.material(look, surfaces))
+    w.write(tmp_path / "l.glb")
+    doc, _ = glb.read(tmp_path / "l.glb")
+    m = doc["materials"][0]
+    pbr = m["pbrMetallicRoughness"]
+    assert m["normalTexture"]["texCoord"] == 0 and m["normalTexture"]["scale"] == 1.0
+    assert pbr["metallicRoughnessTexture"]["index"] == m["occlusionTexture"]["index"]
+    assert pbr["roughnessFactor"] == 1.0 and pbr["metallicFactor"] == 1.0
+    assert len(doc["images"]) == 3 and all(i["mimeType"] == "image/jpeg" for i in doc["images"])
+    p = s2tex.Painter(surfaces)
+    li = p.look_of(mat("wall", texs={"g_tColor": "wall_color", "g_tNormal": "wall_normal"}), None)
+    blobs = []
+    mats = s2tex.Materials(p, lambda data, target: blobs.append(data) or len(blobs) - 1)
+    fine, coarse = mats.material(li, surface=True), mats.material(li, surface=False)
+    assert "normalTexture" in mats.materials[fine] and "normalTexture" not in mats.materials[coarse]
+    assert mats.materials[coarse]["pbrMetallicRoughness"]["roughnessFactor"] == pytest.approx(0.5, abs=0.05)
+    assert "metallicRoughnessTexture" not in mats.materials[coarse]["pbrMetallicRoughness"]
+
+
+def test_without_a_surface_size_nothing_changes(images):
+    look = s2tex.resolve(mat("wall", texs={"g_tColor": "wall_color", "g_tNormal": "wall_color"}), images)
+    assert look.surface is None
+
+
+def test_fetch_asks_the_package_only_for_what_the_export_left_out(tmp_path, monkeypatch):
+    doc = {"materials": [mat("hero", "hero.vfx", texs={"g_tColor": "c.vtex", "g_tMasks1": "m1_tga_1.vtex",
+                                                        "g_tMasks2": "m2_tga_2.vtex", "g_tNormal": "n.vtex"})]}
+    assert s2tex.wanted_textures([doc]) == {"m1_tga_1", "m2_tga_2", "n"}
+    monkeypatch.setitem(s2tex._VTEX_INDEX, str(tmp_path / "pak01_dir.vpk"),
+                        {"m1_tga_1": "materials/models/m1_tga_1.vtex_c", "n": "materials/n.vtex_c"})
+    (tmp_path / "pak01_dir.vpk").write_bytes(b"")
+    runs = []
+    monkeypatch.setattr("subprocess.run", lambda args, **kw: runs.append(args))
+    asked = s2tex.fetch("s2v", [tmp_path / "pak01_dir.vpk"], {"m1_tga_1", "m2_tga_2", "n"}, {"n"}, tmp_path / "out")
+    assert asked == 1 and runs[0][runs[0].index("-f") + 1] == "materials/models/m1_tga_1.vtex_c"

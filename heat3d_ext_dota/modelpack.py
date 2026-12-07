@@ -34,8 +34,9 @@ FAR_MIN = 600
 #: chunks `hull`, `hull.2`, ...
 VERT_CAP = 65000
 #: Changes with how levels are made, so packs written before are told apart (`unit_entry`'s key). 3: the models'
-#: materials (base colour textures, material colours) are written.
-FORMAT = 3
+#: materials (base colour textures, material colours) are written; 4: and the finest level's normal and
+#: metal/roughness maps.
+FORMAT = 4
 
 
 def weld(v: np.ndarray, f: np.ndarray, tol: float = 1e-5) -> tuple[np.ndarray, np.ndarray]:
@@ -206,7 +207,8 @@ class _Bin:
 
 def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict, painter=None) -> int:
     """Writes one unit. With `painter` (s2tex.Painter) every part of every level is drawn in the model's materials:
-    one primitive per material with its base colour texture and the material's colour per vertex."""
+    one primitive per material with its base colour texture and the material's colour per vertex, the finest level
+    with the material's normal and metal/roughness maps too."""
     b = _Bin()
     mats = None
     if painter is not None:
@@ -216,10 +218,12 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict, pai
     meshes: list[dict] = []
     nodes: list[dict] = [{"name": "unit", "children": [], "extras": meta}]
 
-    def add_node(name: str, parent: int, v=None, f=None, extras=None, painted: bool = False) -> int:
+    def add_node(name: str, parent: int, v=None, f=None, extras=None, painted: bool = False,
+                 finest: bool = False) -> int:
         n: dict = {"name": name}
         if v is not None and len(f):
-            meshes.append({"primitives": mats.primitives(b.accessors, v, f)} if painted and mats else b.mesh(v, f))
+            meshes.append({"primitives": mats.primitives(b.accessors, v, f, surface=finest)} if painted and mats
+                          else b.mesh(v, f))
             n["mesh"] = len(meshes) - 1
         if extras:
             n["extras"] = extras
@@ -237,7 +241,7 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict, pai
                 ex = {"joint": "yaw", "pivot": built.pivots["turret"]}
             elif part == "gun" and "gun" in built.pivots:
                 ex = {"joint": "pitch", "pivot": built.pivots["gun"], "parent": "turret" if "turret" in built.pivots else None}
-            add_node(part, li, v, f, ex, painted=True)
+            add_node(part, li, v, f, ex, painted=True, finest=k == 0)
     if built.dm:
         di = add_node("dm", 0)
         for name, v, f, extras in built.dm:

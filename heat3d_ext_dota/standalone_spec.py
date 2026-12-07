@@ -198,7 +198,8 @@ SPEC = Spec(
         maps=_maps, extract=_extract,
         existing_outputs=_existing,
         # 0.8.0: the map as the game draws it, in its textures; the collision mesh in its own scene.
-        output_version="0.8.0",
+        # 0.9.0: normal and metal/roughness maps on the map and the models.
+        output_version="0.9.0",
         platforms=("windows-x64", "linux-x64", "macos-arm64"),
         # The catalogue and the model pack as content: a game update that brings a hero, item or ability shows.
         contents=_contents, extract_content=_extract_content, catalog_items=_catalog_items,

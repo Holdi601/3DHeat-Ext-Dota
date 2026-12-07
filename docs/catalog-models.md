@@ -34,7 +34,11 @@ per material, with the material's base colour texture (its `g_tColor` times
 its tint, at most 1024 px, JPEG - PNG where alpha is cut out - the same image
 on all three levels of detail) and the material's colour as `COLOR_0` (sRGB).
 A coarser level takes each triangle's material and texture position from the
-nearest triangle of the model.
+nearest triangle of the model. Since 0.9.0 the finest level also has the
+material's normal map and metal/roughness map (at most 512 px; see
+[the level's surface maps](level.md#in-the-games-textures-since-080) for how
+they are read); the coarser levels carry the roughness and metal as constants
+(`roughnessFactor`, `metallicFactor`). The pack format is 4.
 
 Each `.glb` holds three levels of detail, taken from the model itself:
 

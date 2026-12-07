@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.0
+
+Surface maps: the map and the heroes catch the light as in the game.
+
+- `level` and `models`: where a material has them, its normal map as glTF `normalTexture` (tangent space, green up -
+  Source2Viewer's decoding, checked on the game's maps, needs no flip; `g_flBumpStrength` is its `scale`; the
+  terrain's layers each with their own `g_tNormal<n>`) and a metal/roughness map (`metallicRoughnessTexture`: blue
+  the metal from the blue of a hero's `g_tMasks1`, green a roughness approximated from the game's Blinn-Phong
+  specular - a hero's specular mask and exponent in `g_tMasks2`, the world's specular mask `g_tSpecular` times
+  `g_flSpecularIntensity`). What is the same over the whole surface is written as `roughnessFactor` /
+  `metallicFactor` instead of an image; flat normal maps are left out. JPEG quality 90 without chroma subsampling
+  (which would mix the channels and bend the slopes).
+- The level: up to 256 px per map image (about +5 MB, 2 %). Models: up to 512 px on the finest level only; the
+  coarser levels carry the constants. The masks and specular maps, which Source2Viewer's glTF export leaves out,
+  are read straight from the game's packages.
+- Level format (`extras.heat3dLevelFormat`) 3, model pack format 4: levels and packs written by an older version
+  are re-made (`output_version` 0.9.0).
+
 ## 0.8.0
 
 The map and the model pack in the game's materials.

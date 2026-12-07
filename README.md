@@ -146,7 +146,8 @@ heat3d-dota-maps level dota -o levels/dota.glb --detail 0  # buildings with ever
 | `--collision-only` | the level as before 0.8.0: collision mesh, trees and buildings, untextured (small and quick) |
 
 Since 0.8.0 the level is the map as the game draws it, in its textures (terrain layers, cliffs, props, foliage cut
-out by its alpha, buildings in their materials), and the model pack's heroes and units are in their materials too.
+out by its alpha, buildings in their materials), and the model pack's heroes and units are in their materials too;
+since 0.9.0 both have the game's normal maps and metal/roughness maps.
 
 Exit status: 0 done; 1 reading failed; 2 Dota 2, the map or Source2Viewer not
 found (the message says which, and what to do). Every option, as the program

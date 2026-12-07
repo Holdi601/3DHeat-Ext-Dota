@@ -23,9 +23,33 @@ parameters itself rather than trusting the export's PBR guess:
   the layer that wins each triangle, every piece in its own layer's texture;
   the true blend of the four goes into the vertex colour.
 
-Images are shrunk to a longest side of `max_side`, written as JPEG (quality
-85) when opaque and PNG when alpha is used, and stored once however many
-materials share them. Everything a texture cannot give - a material with no
+Surface maps (since CS2 1.9.0 / Dota 0.9.0), where the material has them:
+
+- the normal map (`g_tNormal`, `g_tLayer1NormalRoughness`, Dota's
+  `g_tNormal0-3`) as glTF `normalTexture`: Source2Viewer decodes it to a
+  tangent-space RGB map with green pointing to the top of the image (glTF's
+  convention, checked on the game's own maps), so it is kept as it is; a map
+  stored in two channels gets its blue rebuilt, unused (black) texels are
+  made flat, and Dota's bump strength (`g_flBumpStrength`) is the `scale`;
+- a metal/roughness map (`metallicRoughnessTexture`: green roughness, blue
+  metal, red ambient occlusion and then also `occlusionTexture`): CS2 keeps
+  the roughness in the normal map's alpha (or, on weapons, in the red of
+  `g_tMetalness`), the metal in the green of `g_tMetalness` and the occlusion
+  in `g_tAmbientOcclusion`; Dota's heroes keep the metal in the blue of
+  `g_tMasks1`, and Dota's Blinn-Phong specular (mask and exponent, `g_tMasks2`,
+  `g_tSpecular`) is turned into a roughness by an approximation;
+- what does not vary over the surface is written as `roughnessFactor` and
+  `metallicFactor` instead of an image (`g_flMetalness` too).
+
+Textures the glTF export leaves out (Dota's masks and specular maps, CS2's
+second layer, tint masks) are read straight from the game's packages by
+Source2Viewer (`fetch`).
+
+Images are shrunk to a longest side of `max_side` (surface maps to
+`surface_side`), written as JPEG (quality 85; surface maps 90 without chroma
+subsampling, which would mix their channels) when opaque and PNG when alpha
+is used, and stored once however many materials share
+them. Everything a texture cannot give - a material with no
 colour texture, a texture that did not decode - falls back to the material's
 colour: a part is never left black or missing. Vertex colours (`COLOR_0`) are
 sRGB, the material's colour times what the game paints per vertex.
@@ -50,6 +74,10 @@ from . import glb
 #: Longest image side in a level (the viewer packs every level image into one atlas) and in a model.
 LEVEL_SIDE = 512
 MODEL_SIDE = 1024
+#: Longest side of normal and metal/roughness images in a level and in a model's finest level (its coarser levels
+#: draw without them).
+LEVEL_SURFACE_SIDE = 256
+MODEL_SURFACE_SIDE = 512
 #: Decals are lifted this far (metres, glTF frame) off the surface they lie on.
 DECAL_LIFT = 0.0254 * 0.5
 #: Base colour textures, in the order they are looked for.
@@ -61,6 +89,23 @@ FOLIAGE_TINT = (0.42, 0.52, 0.28)
 TINTED_FOLIAGE = re.compile(r"leaves|foliage|grass|bush|shrub|fern|ivy", re.I)
 GLASS = (0.62, 0.70, 0.74)
 GREY = (0.6, 0.6, 0.6)
+
+
+@dataclass
+class Surface:
+    """A material's surface maps: image indices in Images.blobs, or constants where nothing varies."""
+
+    normal: int | None = None
+    scale: float = 1.0
+    #: Green roughness, blue metal, red occlusion (when `ao`).
+    mr: int | None = None
+    ao: bool = False
+    #: Constant roughness and metal: where there is no map, or the map's average (for the coarser levels).
+    rough: float | None = None
+    metal: float | None = None
+
+    def key(self) -> tuple:
+        return (self.normal, round(self.scale, 3), self.mr, self.ao, self.rough, self.metal)
 
 
 @dataclass
@@ -86,6 +131,8 @@ class Look:
     rotate: float = 0.0
     #: The source's tint (sRGB) as it applies to vertices where there is no image.
     opacity: float = 1.0
+    #: Normal and metal/roughness maps or constants (None: none known).
+    surface: Surface | None = None
 
 
 def _flags(vmat: dict) -> dict:
@@ -95,28 +142,42 @@ def _flags(vmat: dict) -> dict:
 class Images:
     """Base colour images: decoded from the export's PNGs, shrunk, tinted, encoded and stored once."""
 
-    def __init__(self, folder: str | Path | list, max_side: int = LEVEL_SIDE):
+    def __init__(self, folder: str | Path | list, max_side: int = LEVEL_SIDE, surface_side: int | None = None):
+        """`surface_side`: write normal and metal/roughness maps up to this size (None: base colour only)."""
         folders = folder if isinstance(folder, list) else [folder]
         self.max_side = max_side
+        self.surface_side = surface_side
         self.files: dict[str, Path] = {}
         for f in folders:
-            for p in Path(f).rglob("*.png"):
-                self.files.setdefault(p.stem.lower(), p)
-        self._decoded: dict[str, np.ndarray | None] = {}
+            self.add_folder(f)
+        self._decoded: dict[tuple, np.ndarray | None] = {}
+        #: Stems whose image has an alpha channel of its own (CS2 keeps the roughness there in its normal maps).
+        self.alpha_stored: set[str] = set()
         self.blobs: list[tuple[bytes, str]] = []
         self._by_hash: dict[str, int] = {}
         self._made: dict[tuple, tuple[int, tuple]] = {}
+        self._surfaces: dict[str, Surface | None] = {}
         self.failed: list[str] = []
 
-    def texture(self, vtex: str | None) -> np.ndarray | None:
-        """A texture as RGBA uint8, its longest side at most max_side; None when the export has no such image."""
-        if not vtex:
-            return None
+    def add_folder(self, folder: str | Path) -> None:
+        for p in Path(folder).rglob("*.png"):
+            self.files.setdefault(p.stem.lower(), p)
+
+    @staticmethod
+    def stem(vtex: str) -> str:
         stem = Path(str(vtex).replace("\\", "/")).name
         stem = stem[: -len(".vtex")] if stem.lower().endswith(".vtex") else stem
-        stem = stem.lower()
-        if stem in self._decoded:
-            return self._decoded[stem]
+        return stem.lower()
+
+    def texture(self, vtex: str | None, side: int | None = None) -> np.ndarray | None:
+        """A texture as RGBA uint8, its longest side at most `side` (max_side); None when the export has no such
+        image."""
+        if not vtex:
+            return None
+        side = side or self.max_side
+        stem = self.stem(vtex)
+        if (stem, side) in self._decoded:
+            return self._decoded[(stem, side)]
         out = None
         path = self.files.get(stem)
         if path is not None:
@@ -124,11 +185,13 @@ class Images:
                 from PIL import Image
 
                 with Image.open(path) as im:
-                    im.draft("RGBA", (self.max_side, self.max_side))
+                    if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+                        self.alpha_stored.add(stem)
+                    im.draft("RGBA", (side, side))
                     im = im.convert("RGBA")
                     w, h = im.size
-                    if max(w, h) > self.max_side:
-                        k = self.max_side / max(w, h)
+                    if max(w, h) > side:
+                        k = side / max(w, h)
                         size = (max(1, round(w * k)), max(1, round(h * k)))
                         # Colour and alpha apart: Pillow shrinks RGBA premultiplied, which blackens the colour
                         # under a low alpha - and Source 2 keeps other things than opacity there (masks, gloss).
@@ -138,10 +201,12 @@ class Images:
                     out = np.asarray(im, dtype=np.uint8).copy()
             except Exception as e:  # a broken or unreadable image: the material keeps its colour
                 self.failed.append(f"{stem}: {e}")
-        self._decoded[stem] = out
+        self._decoded[(stem, side)] = out
         return out
 
-    def add(self, rgba: np.ndarray, alpha: bool) -> int:
+    def add(self, rgba: np.ndarray, alpha: bool, quality: int = 85, data: bool = False) -> int:
+        """Stores an image once; `data`: a map whose channels are values, not colour (normal, metal/roughness) -
+        written without JPEG's chroma subsampling, which would mix red and green (and turn a normal map's slopes)."""
         from PIL import Image
 
         buf = io.BytesIO()
@@ -149,7 +214,8 @@ class Images:
             Image.fromarray(rgba, "RGBA").save(buf, "PNG", compress_level=6)
             mime = "image/png"
         else:
-            Image.fromarray(np.ascontiguousarray(rgba[..., :3]), "RGB").save(buf, "JPEG", quality=85, optimize=True)
+            Image.fromarray(np.ascontiguousarray(rgba[..., :3]), "RGB").save(
+                buf, "JPEG", quality=quality, optimize=True, **({"subsampling": 0} if data else {}))
             mime = "image/jpeg"
         data = buf.getvalue()
         key = hashlib.sha1(data).hexdigest()
@@ -195,6 +261,122 @@ class Images:
         self._made[key] = (index, avg)
         return index, avg
 
+    # --- surface maps -------------------------------------------------------------------------------------------
+
+    def _channel(self, vtex: str | None, c: int) -> np.ndarray | None:
+        t = self.texture(vtex, self.surface_side)
+        return None if t is None else t[..., c].astype(np.float32) / 255.0
+
+    def _value(self, spec):
+        """A float, an array (0..1, one per texel) or None for one entry of a surface spec (see surface_spec)."""
+        if spec is None:
+            return None
+        kind = spec[0]
+        if kind == "const":
+            return float(spec[1])
+        if kind == "chan":
+            return self._channel(spec[1], spec[2])
+        if kind == "hero":
+            # Dota's heroes: Blinn-Phong with a specular mask (Masks2 red) and an exponent (Masks2 alpha times the
+            # material's exponent); roughness = the exponent's GGX equivalent, rougher where the mask is low.
+            mask, exp = self._channel(spec[1], 0), self._channel(spec[1], 3)
+            if mask is None:
+                return None
+            n = 1.0 + exp * float(spec[2])
+            r = (2.0 / (n + 2.0)) ** 0.25
+            return np.clip(1.0 - (1.0 - r) * np.clip(2.0 * mask, 0.0, 1.0), 0.0, 1.0)
+        if kind == "spec":
+            # Dota's world: a specular mask (red) times the material's intensity; rougher where there is less.
+            mask = self._channel(spec[1], 0)
+            if mask is None:
+                return None
+            return np.clip(1.0 - 0.9 * mask * float(spec[2]), 0.45, 1.0)
+        return None
+
+    def surface(self, spec: dict | None) -> Surface | None:
+        """
+        A material's surface maps from `spec` ({normal: vtex, scale, rough_alpha: bool, rough, metal, ao}, see
+        surface_spec): the normal map as an RGB image (None when flat), the metal/roughness image (None when
+        nothing varies: then the constants), stored once. None when nothing is known.
+        """
+        if not spec or not self.surface_side:
+            return None
+        key = json.dumps(spec, sort_keys=True)
+        if key in self._surfaces:
+            return self._surfaces[key]
+        out = Surface(scale=float(spec.get("scale", 1.0)))
+        found = False
+        nrm = self.texture(spec.get("normal"), self.surface_side)
+        rough = self._value(spec.get("rough"))
+        if nrm is not None:
+            found = True
+            if spec.get("rough_alpha") and self.stem(spec["normal"]) in self.alpha_stored:
+                rough = nrm[..., 3].astype(np.float32) / 255.0
+            rgb = normal_rgb(nrm)
+            if rgb is not None:
+                out.normal = self.add(rgb, False, quality=90, data=True)
+        values = {"rough": rough, "metal": self._value(spec.get("metal")), "ao": self._value(spec.get("ao"))}
+        for k, v in values.items():
+            if isinstance(v, np.ndarray):
+                found = True
+                if float(v.max() - v.min()) < 2.5 / 255:  # the same everywhere: a constant
+                    values[k] = float(v.mean())
+            elif v is not None:
+                found = True
+        if isinstance(values["ao"], float):
+            values["ao"] = None  # an even occlusion changes nothing the viewer draws
+        maps = {k: v for k, v in values.items() if isinstance(v, np.ndarray)}
+        if maps:
+            from PIL import Image
+
+            h, w = max((v.shape for v in maps.values()), key=lambda hw: hw[0] * hw[1])
+
+            def plane(v, default):
+                if v is None:
+                    return np.full((h, w), default, np.float32)
+                if isinstance(v, float):
+                    return np.full((h, w), v, np.float32)
+                if v.shape != (h, w):
+                    im = Image.fromarray(np.clip(v * 255 + 0.5, 0, 255).astype(np.uint8), "L")
+                    return np.asarray(im.resize((w, h), Image.Resampling.BILINEAR), np.float32) / 255.0
+                return v
+
+            rgb = np.stack([plane(values["ao"], 1.0), plane(values["rough"], 1.0), plane(values["metal"], 0.0)], -1)
+            out.mr = self.add(np.clip(rgb * 255 + 0.5, 0, 255).astype(np.uint8), False, quality=90, data=True)
+            out.ao = values["ao"] is not None
+        # The constants (the maps' averages where there are maps): what a coarse level or an untextured part draws.
+        out.rough = None if values["rough"] is None else round(float(np.mean(values["rough"])), 3)
+        out.metal = None if values["metal"] is None else round(float(np.mean(values["metal"])), 3)
+        result = out if found and (out.normal is not None or out.mr is not None or out.rough is not None
+                                   or out.metal is not None) else None
+        self._surfaces[key] = result
+        return result
+
+
+def normal_rgb(rgba: np.ndarray) -> np.ndarray | None:
+    """
+    A decoded tangent-space normal map as RGB (green up, as stored), or None
+    when it is flat. Two-channel maps (blue not stored) get their blue
+    rebuilt; texels that hold no normal (black, outside the model's islands)
+    are made flat; every texel is put back to unit length.
+    """
+    a = rgba.astype(np.float32)
+    x = a[..., 0] / 127.5 - 1.0
+    y = a[..., 1] / 127.5 - 1.0
+    if float(a[..., 2].mean()) < 64.0 and float(a[..., 0].std()) > 1.0:
+        # Blue not stored (BC5 / two channels): rebuilt from red and green.
+        z = np.sqrt(np.clip(1.0 - x * x - y * y, 0.0, 1.0))
+    else:
+        z = a[..., 2] / 127.5 - 1.0
+    length = np.sqrt(x * x + y * y + z * z)
+    empty = (length < 0.5) | (z < -0.05)
+    x[empty], y[empty], z[empty] = 0.0, 0.0, 1.0
+    length = np.sqrt(x * x + y * y + z * z)
+    n = np.stack([x, y, z], -1) / length[..., None]
+    if float(np.abs(n[..., :2]).max()) < 0.02:
+        return None
+    return np.clip((n * 0.5 + 0.5) * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
 
 def _vec(vecs: dict, key: str, default=(1.0, 1.0, 1.0)) -> tuple:
     v = vecs.get(key)
@@ -204,6 +386,57 @@ def _vec(vecs: dict, key: str, default=(1.0, 1.0, 1.0)) -> tuple:
 def _has_alpha(images: Images, vtex: str | None) -> bool:
     t = images.texture(vtex)
     return t is not None and bool((t[..., 3] < 250).mean() > 0.002)
+
+
+def surface_spec(shader: str, texs: dict, floats: dict, flags: dict, layer: int | None = None) -> dict | None:
+    """
+    Where a material keeps its normal, roughness, metal and occlusion (for
+    Images.surface); `layer`: one of Dota's four painted layers (0-3) or
+    CS2's two (1, 2). None for a material without any.
+    """
+    spec: dict = {}
+    if shader.startswith("csgo_"):
+        if layer == 2:
+            spec["normal"] = texs.get("g_tLayer2NormalRoughness")
+            ao = texs.get("g_tLayer2AmbientOcclusion")
+        else:
+            spec["normal"] = next((texs[k] for k in ("g_tNormal", "g_tNormalRoughness", "g_tLayer1NormalRoughness",
+                                                     "g_tNormalA", "g_tNormal1") if k in texs), None)
+            ao = texs.get("g_tAmbientOcclusion") or texs.get("g_tLayer1AmbientOcclusion")
+        # CS2's normal maps carry the roughness in their alpha; the weapons' in the red of their metal map.
+        spec["rough_alpha"] = True
+        metal = texs.get("g_tMetalness") if layer != 2 else None
+        if metal and "weapon" in shader:
+            spec["rough"] = ("chan", metal, 0)
+        if metal:
+            spec["metal"] = ("chan", metal, 1)
+        else:
+            m = floats.get("g_flMetalness", floats.get("g_flMetalnessA"))
+            if m is not None:
+                spec["metal"] = ("const", float(m))
+        if "g_flRoughness" in floats and "rough" not in spec:
+            spec["rough"] = ("const", float(floats["g_flRoughness"]))
+        if ao:
+            spec["ao"] = ("chan", ao, 0)
+    elif "multiblend" in shader and layer is not None:
+        spec["normal"] = texs.get(f"g_tNormal{layer}")
+        spec["scale"] = float(floats.get(f"g_flBumpStrength{layer}", floats.get("g_flBumpStrength", 1.0)))
+        if texs.get(f"g_tSpecular{layer}"):
+            spec["rough"] = ("spec", texs[f"g_tSpecular{layer}"], float(floats.get("g_flSpecularIntensity", 1.0)))
+    elif shader.startswith("hero"):
+        spec["normal"] = texs.get("g_tNormal")
+        if texs.get("g_tMasks2") and flags.get("F_MASKS_2", 1):
+            spec["rough"] = ("hero", texs["g_tMasks2"], float(floats.get("g_flSpecularExponent", 10.0)))
+        if texs.get("g_tMasks1") and flags.get("F_MASKS_1", 1):
+            spec["metal"] = ("chan", texs["g_tMasks1"], 2)
+    else:
+        if flags.get("F_NORMAL_MAP", 1):
+            spec["normal"] = texs.get("g_tNormal")
+        spec["scale"] = float(floats.get("g_flBumpStrength", 1.0))
+        if texs.get("g_tSpecular") and flags.get("F_SPECULAR", 1):
+            spec["rough"] = ("spec", texs["g_tSpecular"], float(floats.get("g_flSpecularIntensity", 1.0)))
+    spec = {k: v for k, v in spec.items() if v is not None}
+    return spec if set(spec) - {"scale", "rough_alpha"} else None
 
 
 def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look | None:
@@ -253,6 +486,7 @@ def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look
             off = vecs.get(f"g_vTexCoordOffset{k}") or [0, 0]
             layer.uv = (1.0 / s, 1.0 / s, float(off[0]), float(off[1]))
             layer.rotate = float(floats.get(f"g_flTexCoordRotate{k}", 0.0))
+            layer.surface = images.surface(surface_spec(shader, texs, floats, flags, k))
             look.layers.append(layer)
         if not look.layers:
             return look
@@ -269,6 +503,7 @@ def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look
             t = tuple(a * b for a, b in zip(_vec(vecs, "g_vColorTint"), _vec(vecs, tint_k)))
             layer.image, avg = images.make(tex, t)
             layer.color = avg or t
+            layer.surface = images.surface(surface_spec(shader, texs, floats, flags, k + 1))
             look.layers.append(layer)
         if all(ly.image is not None for ly in look.layers):
             look.blend = "cs2"
@@ -297,6 +532,7 @@ def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look
         idx, avg = images.make(base, FOLIAGE_TINT, mask, alpha=look.alpha == "MASK", cutoff=look.cutoff)
     look.image = idx
     look.color = avg if avg is not None else (tint if any(abs(t - 1) > 1e-3 for t in tint) else GREY)
+    look.surface = images.surface(surface_spec(shader, texs, floats, flags))
     if base and idx is None and images.files:
         images.failed.append(f"{short}: no image for {base}")
     if look.image is None and look.alpha == "MASK":
@@ -313,6 +549,65 @@ def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look
 
 
 # --- reading Source2Viewer's export -------------------------------------------------------------------------------
+
+
+#: Textures a material names that Source2Viewer's glTF export may leave out (it writes what glTF has a slot for):
+#: read from the game's packages instead (`fetch`).
+FETCH_KEY = re.compile(r"^g_t(Masks[12]|Specular\d?|Normal\d?|Layer2NormalRoughness|TintMask|AmbientOcclusion)$")
+_VTEX_INDEX: dict[str, dict[str, str]] = {}
+
+
+def _vtex_index(pak: Path) -> dict[str, str]:
+    """A package's compiled textures by file stem (lower case)."""
+    key = str(pak)
+    if key not in _VTEX_INDEX:
+        from .vpk import Vpk
+
+        index: dict[str, str] = {}
+        for name in Vpk(pak).entries:
+            if name.endswith(".vtex_c"):
+                index.setdefault(name.rsplit("/", 1)[-1][: -len(".vtex_c")], name)
+        _VTEX_INDEX[key] = index
+    return _VTEX_INDEX[key]
+
+
+def wanted_textures(docs) -> set[str]:
+    """Stems (lower case) of the textures `FETCH_KEY` names in the materials of glTF docs."""
+    out: set[str] = set()
+    for doc in docs:
+        for m in doc.get("materials", []):
+            for k, v in (((m.get("extras") or {}).get("vmat") or {}).get("TextureParams") or {}).items():
+                if FETCH_KEY.match(k) and v:
+                    out.add(Images.stem(v))
+    return out
+
+
+def fetch(tool: str | Path, paks: list, stems: set[str], have: set[str], out: str | Path, batch: int = 120) -> int:
+    """
+    The textures in `stems` that are not in `have`, exported by
+    Source2Viewer from the first of `paks` that holds them into `out` as
+    PNGs. Returns how many were asked for; what fails stays missing (the
+    material then goes without that map).
+    """
+    import subprocess
+
+    todo = sorted(stems - have)
+    asked = 0
+    for pak in paks:
+        pak = Path(pak)
+        if not todo or not pak.is_file():
+            continue
+        index = _vtex_index(pak)
+        here = [index[s] for s in todo if s in index]
+        todo = [s for s in todo if s not in index]
+        for k in range(0, len(here), batch):
+            subprocess.run([str(tool), "-i", str(pak), "-d", "-f", ",".join(here[k:k + batch]), "-o", str(out)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+                           | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        asked += len(here)
+    return asked
+
 
 
 @dataclass
@@ -602,6 +897,30 @@ def thin(pieces: dict, looks: dict, budget: int = LEVEL_BUDGET, stats: dict | No
 # --- writing -------------------------------------------------------------------------------------------------------
 
 
+def surface_fields(m: dict, surface: Surface | None, texture) -> None:
+    """
+    Puts a Surface into glTF material `m`: its images through `texture(image
+    index) -> texture index` (None: the constants alone, as on a coarse
+    level or an untextured part), else its roughness and metal factors.
+    """
+    if surface is None:
+        return
+    pbr = m["pbrMetallicRoughness"]
+    if texture is not None and surface.normal is not None:
+        m["normalTexture"] = {"index": texture(surface.normal), "texCoord": 0, "scale": round(surface.scale, 3)}
+    if texture is not None and surface.mr is not None:
+        pbr["metallicRoughnessTexture"] = {"index": texture(surface.mr)}
+        pbr["metallicFactor"] = 1.0
+        pbr["roughnessFactor"] = 1.0
+        if surface.ao:
+            m["occlusionTexture"] = {"index": texture(surface.mr)}
+        return
+    if surface.rough is not None:
+        pbr["roughnessFactor"] = surface.rough
+    if surface.metal is not None:
+        pbr["metallicFactor"] = surface.metal
+
+
 class Writer:
     """A .glb of textured parts (one node, one mesh, one primitive each), optional extra scenes of plain parts."""
 
@@ -643,17 +962,20 @@ class Writer:
         return self._img[index]
 
     def material(self, look: Look, images: Images | None) -> int:
-        key = (look.name, look.image, look.alpha, look.cutoff, look.double, look.color, look.opacity)
+        key = (look.name, look.image, look.alpha, look.cutoff, look.double, look.color, look.opacity,
+               look.surface.key() if look.surface else None)
         if key in self._mat:
             return self._mat[key]
         lin = [float(c) ** 2.2 for c in look.color]
         pbr: dict = {"metallicFactor": 0.0, "roughnessFactor": 1.0}
+        m: dict = {"name": look.name, "pbrMetallicRoughness": pbr}
         if look.image is not None and images is not None:
             pbr["baseColorTexture"] = {"index": self.image(images, look.image)}
             pbr["baseColorFactor"] = [1.0, 1.0, 1.0, look.opacity]
+            surface_fields(m, look.surface, lambda i: self.image(images, i))
         else:
             pbr["baseColorFactor"] = lin + [look.opacity]
-        m: dict = {"name": look.name, "pbrMetallicRoughness": pbr}
+            surface_fields(m, look.surface, None)
         if look.alpha == "MASK":
             m["alphaMode"], m["alphaCutoff"] = "MASK", round(look.cutoff, 3)
         elif look.alpha == "BLEND":
@@ -879,22 +1201,28 @@ class Materials:
         self._mat: dict[int, int] = {}
         self._img: dict[int, int] = {}
 
-    def material(self, look_index: int) -> int:
-        if look_index in self._mat:
-            return self._mat[look_index]
+    def _texture(self, image: int) -> int:
+        if image not in self._img:
+            data, mime = self.painter.images.blobs[image]
+            self.images.append({"bufferView": self._add(data, None), "mimeType": mime})
+            self.textures.append({"source": len(self.images) - 1, "sampler": 0})
+            self._img[image] = len(self.textures) - 1
+        return self._img[image]
+
+    def material(self, look_index: int, surface: bool = False) -> int:
+        """The look's glTF material; with `surface` its normal and metal/roughness maps too (the finest level
+        only: the coarser levels draw with the constants alone)."""
+        if (look_index, surface) in self._mat:
+            return self._mat[(look_index, surface)]
         look = self.painter.looks[look_index]
         pbr: dict = {"metallicFactor": 0.0, "roughnessFactor": 1.0}
+        m: dict = {"name": look.name, "pbrMetallicRoughness": pbr}
         if look.image is not None:
-            if look.image not in self._img:
-                data, mime = self.painter.images.blobs[look.image]
-                self.images.append({"bufferView": self._add(data, None), "mimeType": mime})
-                self.textures.append({"source": len(self.images) - 1, "sampler": 0})
-                self._img[look.image] = len(self.textures) - 1
-            pbr["baseColorTexture"] = {"index": self._img[look.image]}
+            pbr["baseColorTexture"] = {"index": self._texture(look.image)}
             pbr["baseColorFactor"] = [1.0, 1.0, 1.0, look.opacity]
         else:
             pbr["baseColorFactor"] = [float(c) ** 2.2 for c in look.color] + [look.opacity]
-        m: dict = {"name": look.name, "pbrMetallicRoughness": pbr}
+        surface_fields(m, look.surface, self._texture if surface and look.image is not None else None)
         if look.alpha == "MASK":
             m["alphaMode"], m["alphaCutoff"] = "MASK", round(look.cutoff, 3)
         elif look.alpha == "BLEND":
@@ -904,11 +1232,12 @@ class Materials:
         if look.kind:
             m["extras"] = {"kind": look.kind}
         self.materials.append(m)
-        self._mat[look_index] = len(self.materials) - 1
-        return self._mat[look_index]
+        self._mat[(look_index, surface)] = len(self.materials) - 1
+        return self._mat[(look_index, surface)]
 
-    def primitives(self, accessors: list, v: np.ndarray, f: np.ndarray) -> list[dict]:
-        """The mesh (v, f) as one primitive per material: POSITION, TEXCOORD_0, COLOR_0, indices."""
+    def primitives(self, accessors: list, v: np.ndarray, f: np.ndarray, surface: bool = False) -> list[dict]:
+        """The mesh (v, f) as one primitive per material: POSITION, TEXCOORD_0, COLOR_0, indices; with `surface`
+        (the finest level) the materials' normal and metal/roughness maps too."""
         prims = []
         for li, pos, tri, uv in self.painter.paint(v, f):
             look = self.painter.looks[li]
@@ -933,7 +1262,7 @@ class Materials:
             attrs["COLOR_0"] = acc(col, "VEC4", 5121, 34962, normalized=True)
             idx = tri.reshape(-1).astype(np.uint16 if len(pos) < 65536 else np.uint32)
             ia = acc(idx, "SCALAR", 5123 if idx.dtype == np.uint16 else 5125, 34963)
-            prims.append({"attributes": attrs, "indices": ia, "mode": 4, "material": self.material(li)})
+            prims.append({"attributes": attrs, "indices": ia, "mode": 4, "material": self.material(li, surface)})
         return prims
 
     def into(self, gltf: dict) -> None:

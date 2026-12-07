@@ -476,8 +476,9 @@ def _vmdl_c(model: str) -> str:
     return model[:-5] + ".vmdl_c" if model.endswith(".vmdl") else model + "_c"
 
 
-#: The level's look: what `map` writes since 0.8.0 (the world as the game draws it, in its textures).
-LEVEL_FORMAT = 2
+#: The level's look: what `map` writes since 0.8.0 (the world as the game draws it, in its textures); 3 since
+#: 0.9.0 (normal and metal/roughness maps).
+LEVEL_FORMAT = 3
 #: Trunk and crown of a tree drawn as its turned solid when its model's materials do not say (sRGB).
 TREE_COLOURS = ((0.36, 0.27, 0.18), (0.27, 0.36, 0.16))
 
@@ -651,7 +652,12 @@ def export_map(
             world = next(iter((tmp / "world").rglob("world.glb")), None)
             if run.returncode != 0 or world is None:
                 raise RuntimeError(f"Source2Viewer did not export {stem}'s world:\n{run.stdout[-800:]}{run.stderr[-800:]}")
-            images = s2tex.Images(tmp, s2tex.LEVEL_SIDE)
+            # Masks and specular maps the glTF export leaves out, straight from the packages.
+            docs = [glb.read(world)[0]] + [d for d, _ in (model_docs.values() if wanted else [])]
+            have = {p.stem.lower() for p in tmp.rglob("*.png")}
+            s2tex.fetch(tool, [vpk, folder / "pak01_dir.vpk"], s2tex.wanted_textures(docs), have, tmp / "more")
+            del docs
+            images = s2tex.Images(tmp, s2tex.LEVEL_SIDE, s2tex.LEVEL_SURFACE_SIDE)
             level, stats = textured_level(world, terrain, entities, models, model_docs if wanted else {}, images, out,
                                           detail, say)
             line = (f"{out}: {stem}, {stats['drawn']:,} triangles drawn ({stats['textured']:,} textured, "
