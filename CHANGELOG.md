@@ -6,6 +6,10 @@
   `npc_dota_neutral_kobold`), from the replay's `UnitNames` string table. The entity's own name (`name`) says only
   `npc_dota_creep_lane` or `npc_dota_creep_neutral` for every creep, so 3DHeat could not tell a ranged creep from a
   melee one or one neutral camp from another.
+- `level` and `models`: a noisy surface map no longer fails the whole map or model pack ("Suspension not allowed
+  here"). An optimized JPEG had to fit Pillow's buffer of about one byte per pixel, and a noisy normal or
+  metal/roughness map at quality 90 without chroma subsampling can be bigger; it is now saved again with room for the
+  raw pixels.
 
 ## 0.9.0
 

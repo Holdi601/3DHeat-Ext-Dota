@@ -283,3 +283,21 @@ def test_fetch_asks_the_package_only_for_what_the_export_left_out(tmp_path, monk
     monkeypatch.setattr("subprocess.run", lambda args, **kw: runs.append(args))
     asked = s2tex.fetch("s2v", [tmp_path / "pak01_dir.vpk"], {"m1_tga_1", "m2_tga_2", "n"}, {"n"}, tmp_path / "out")
     assert asked == 1 and runs[0][runs[0].index("-f") + 1] == "materials/models/m1_tga_1.vtex_c"
+
+
+def test_a_noisy_surface_map_larger_than_one_byte_per_pixel_is_still_written(tmp_path):
+    # Regression: quality 90 without chroma subsampling made a noisy normal map bigger than the one byte per
+    # pixel Pillow gives an optimized JPEG, and the whole level failed ("Suspension not allowed here").
+    import io
+
+    from PIL import ImageFile
+
+    noise = np.random.default_rng(7).integers(0, 256, (256, 256, 3), dtype=np.uint8)
+    imgs = s2tex.Images(tmp_path)
+    k = imgs.add(noise, False, quality=90, data=True)
+    data, mime = imgs.blobs[k]
+    assert mime == "image/jpeg" and len(data) > 256 * 256
+    back = np.asarray(PIL.open(io.BytesIO(data)).convert("RGB"), np.int16)
+    assert back.shape == noise.shape and np.abs(back - noise).mean() < 12
+    # The encoder's buffer is back to Pillow's own size afterwards.
+    assert ImageFile.MAXBLOCK == 65536

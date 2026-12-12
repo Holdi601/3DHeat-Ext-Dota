@@ -91,6 +91,33 @@ GLASS = (0.62, 0.70, 0.74)
 GREY = (0.6, 0.6, 0.6)
 
 
+def _jpeg(im, buf, **kw) -> None:
+    """
+    `im` saved as JPEG into `buf`. With `optimize` the encoder must hold the
+    whole file at once, and Pillow gives it about one byte per pixel; a noisy
+    map at quality 90 without chroma subsampling can need more ("Suspension
+    not allowed here", OSError "broken data stream"). Then it is saved again
+    with room for the raw pixels.
+    """
+    from PIL import ImageFile
+
+    try:
+        im.save(buf, "JPEG", **kw)
+        return
+    except OSError:
+        if not kw.get("optimize"):
+            raise
+    buf.seek(0)
+    buf.truncate()
+    w, h = im.size
+    old = ImageFile.MAXBLOCK
+    ImageFile.MAXBLOCK = max(old, 3 * w * h + 65536)
+    try:
+        im.save(buf, "JPEG", **kw)
+    finally:
+        ImageFile.MAXBLOCK = old
+
+
 @dataclass
 class Surface:
     """A material's surface maps: image indices in Images.blobs, or constants where nothing varies."""
@@ -214,8 +241,8 @@ class Images:
             Image.fromarray(rgba, "RGBA").save(buf, "PNG", compress_level=6)
             mime = "image/png"
         else:
-            Image.fromarray(np.ascontiguousarray(rgba[..., :3]), "RGB").save(
-                buf, "JPEG", quality=quality, optimize=True, **({"subsampling": 0} if data else {}))
+            _jpeg(Image.fromarray(np.ascontiguousarray(rgba[..., :3]), "RGB"), buf, quality=quality,
+                  optimize=True, **({"subsampling": 0} if data else {}))
             mime = "image/jpeg"
         data = buf.getvalue()
         key = hashlib.sha1(data).hexdigest()
