@@ -86,6 +86,8 @@ def test_sampler_follows_each_players_own_hero_and_skips_the_dead():
     tick, slot, x, y, z, hp, mhp, lvl = s.raw[0]
     assert (x, y, z, hp, mhp, lvl) == pytest.approx((-6700.5, -6650.25, 384.0, 600, 700, 3))
     assert s.structures == {"goodguys_tower1_top": pytest.approx((-6100, 1800, 256))}
+    assert s._unit_name(_Entity(800, "CDOTA_BaseNPC_Creep_Lane", m_iUnitNameStringTableIndex=7)) == "dota_goodguys_tower1_top"
+    assert s._unit_name(_Entity(801, "CDOTA_BaseNPC_Creep_Lane")) is None
     hero.fields["m_lifeState"] = 2
     p.run([12])
     assert len(s.raw) == 3
@@ -267,7 +269,9 @@ def test_the_heros_state_and_the_units_are_written(tmp_path):
     r = _replay()
     r.samples[0].extra = {"mana": 300.0, "yaw": 90.0, "items": "item_blink||item_tango", "moveSpeed": 300}
     r.units = [(30, 1.0, 400, "CDOTA_BaseNPC_Creep_Lane", "npc_dota_creep_goodguys_melee", 2, 10.0, 20.0, 128.0, 550,
-                550, 180.0, -1)]
+                550, 180.0, -1, "npc_dota_creep_goodguys_melee"),
+               (30, 1.0, 401, "CDOTA_BaseNPC_Creep_Neutral", "npc_dota_creep_neutral", 4, 0.0, 0.0, 128.0, 240,
+                240, None, -1, "npc_dota_neutral_kobold")]
     r.combat_log = {"tick": [10], "log_type": ["DAMAGE"]}
     data, doc = d.write(r, tmp_path)
     rows = pq.read_table(data).to_pylist()
@@ -276,8 +280,12 @@ def test_the_heros_state_and_the_units_are_written(tmp_path):
     assert first["dirY"] == pytest.approx(1.0) and first["dirX"] == pytest.approx(0.0, abs=1e-6)
     units = pq.read_table(tmp_path / "42.units.parquet")
     hints = json.loads(units.schema.metadata[b"heat3d"])
-    assert hints["columns"]["personId"] == "unit" and units.column("unit").to_pylist() == ["npc_dota_creep_goodguys_melee #400"]
-    assert units.column("team").to_pylist() == ["Radiant"] and units.column("dirX").to_pylist()[0] == pytest.approx(-1.0)
+    assert hints["columns"]["personId"] == "unit"
+    assert units.column("unit").to_pylist() == ["npc_dota_creep_goodguys_melee #400", "npc_dota_creep_neutral #401"]
+    assert units.column("team").to_pylist() == ["Radiant", "4"] and units.column("dirX").to_pylist()[0] == pytest.approx(-1.0)
+    # What each creep is, beside its entity's own name that says only "neutral".
+    assert units.column("unitName").to_pylist() == ["npc_dota_creep_goodguys_melee", "npc_dota_neutral_kobold"]
+    assert "unitName" in hints["columns"]["extra"]
     assert pq.read_table(tmp_path / "42.combatlog.parquet").num_rows == 1
     assert json.loads(doc.read_text(encoding="utf-8"))["combatLog"] == {"file": "42.combatlog.parquet", "rows": 1}
 

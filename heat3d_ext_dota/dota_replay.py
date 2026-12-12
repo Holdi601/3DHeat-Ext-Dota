@@ -235,7 +235,7 @@ class _Sampler:
         #: Each hero sample's further state, parallel to `raw`.
         self.extra: list[dict[str, Any]] = []
         #: Every other unit once a second: tick, entity index, class, name, team, x, y, z, health, max health,
-        #: facing, the player that owns it (-1 none).
+        #: facing, the player that owns it (-1 none), its unit name (`_unit_name`, '' for none).
         self.units: list[tuple] = []
         self._live: dict[int, Any] = {}
         self._last_unit = -(10**9)
@@ -301,6 +301,19 @@ class _Sampler:
         item = table.items.get(idx)
         return item[0] if item else None
 
+    def _unit_name(self, e: Any) -> str | None:
+        """
+        What the unit is (`npc_dota_creep_goodguys_ranged`, `npc_dota_neutral_kobold`), from the `UnitNames` string
+        table: the entity's own name says only `npc_dota_creep_lane` or `npc_dota_creep_neutral` for every creep.
+        """
+        tables = getattr(self.p, "string_tables", None)
+        table = tables.get_by_name("UnitNames") if tables is not None else None
+        idx = e.get("m_iUnitNameStringTableIndex")
+        if table is None or idx is None or int(idx) < 0:
+            return None
+        item = table.items.get(int(idx))
+        return item[0] if item else None
+
     def _entity(self, e: Any, op: Any) -> None:
         cls = e.get_class_name()
         deleted = bool(int(op) & 0x04)
@@ -353,7 +366,7 @@ class _Sampler:
                 owner = u.get("m_nPlayerOwnerID")
                 self.units.append((tick, index, u.get_class_name(), self._name(u) or "", u.get("m_iTeamNum"), *pos,
                                    u.get("m_iHealth"), u.get("m_iMaxHealth"), yaw,
-                                   owner if isinstance(owner, int) else -1))
+                                   owner if isinstance(owner, int) else -1, self._unit_name(u) or ""))
         r = self._roshan_entity
         if r is not None and r.get("m_lifeState") in (0, None):
             pos = self._pos(r)
@@ -1003,7 +1016,7 @@ UNIT_HINTS = {
     **HINTS,
     "kind": "dota2-replay-units",
     "columns": {**HINTS["columns"], "personId": "unit", "sessionId": "match",
-                "extra": ["name", "class", "team", "health", "owner", "match", *MAP_SIDE_COLUMNS]},
+                "extra": ["name", "unitName", "class", "team", "health", "owner", "match", *MAP_SIDE_COLUMNS]},
 }
 
 
@@ -1030,6 +1043,8 @@ def units_table(replay: Replay) -> Any:
                          type=pa.string()).dictionary_encode(),
         "class": pa.array(col(3), type=pa.string()).dictionary_encode(),
         "name": pa.array(col(4), type=pa.string()).dictionary_encode(),
+        # What each unit is when its own name only says "creep": `npc_dota_creep_goodguys_ranged`, `npc_dota_neutral_kobold`.
+        "unitName": pa.array([r[13] if len(r) > 13 else "" for r in u], type=pa.string()).dictionary_encode(),
         "team": pa.array([teams.get(t, str(t if t is not None else "")) for t in col(5)], type=pa.string()).dictionary_encode(),
         "x": floats(col(6)),
         "y": floats(col(7)),

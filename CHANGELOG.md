@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1
+
+- Replays: the units table has a `unitName` column, what each unit is (`npc_dota_creep_goodguys_ranged`,
+  `npc_dota_neutral_kobold`), from the replay's `UnitNames` string table. The entity's own name (`name`) says only
+  `npc_dota_creep_lane` or `npc_dota_creep_neutral` for every creep, so 3DHeat could not tell a ranged creep from a
+  melee one or one neutral camp from another.
+
 ## 0.9.0
 
 Surface maps: the map and the heroes catch the light as in the game.

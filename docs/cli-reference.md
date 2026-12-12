@@ -185,7 +185,7 @@ Footer `heat3d` hints: kind `dota2-replay`, axes {'up': 'z', 'flipX': False, 'fl
 
 ### `<match>.units.parquet`
 
-Footer kind `dota2-replay-units`; extra columns `name`, `class`, `team`, `health`, `owner`, `match`, `mapSide`, `mapSideFrom`.
+Footer kind `dota2-replay-units`; extra columns `name`, `unitName` (what the unit is: `npc_dota_creep_goodguys_ranged`, `npc_dota_neutral_kobold`; the entity name says only `npc_dota_creep_lane`), `class`, `team`, `health`, `owner`, `match`, `mapSide`, `mapSideFrom`.
 
 ### Map side
 
