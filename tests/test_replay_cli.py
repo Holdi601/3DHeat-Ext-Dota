@@ -35,13 +35,13 @@ def test_convert_reads_each_replay_into_the_folder(tmp_path, monkeypatch, capsys
     (folder / "notes.txt").write_text("not a replay")
     done = []
 
-    def convert(path, out, hz):
-        done.append((Path(path).name, Path(out), hz))
+    def convert(path, out, hz, game=None, units_list=None):
+        done.append((Path(path).name, Path(out), hz, units_list))
         return Path(out) / f"{Path(path).stem}.parquet", Path(out) / f"{Path(path).stem}.match.json"
 
     monkeypatch.setattr(d, "convert", convert)
-    assert cli.main(["convert", str(folder), "-o", str(tmp_path / "out")]) == 0
-    assert done == [("1.dem", tmp_path / "out", 7.5), ("2.dem", tmp_path / "out", 7.5)]
+    assert cli.main(["convert", str(folder), "-o", str(tmp_path / "out"), "--units", "u.json"]) == 0
+    assert done == [("1.dem", tmp_path / "out", 7.5, "u.json"), ("2.dem", tmp_path / "out", 7.5, "u.json")]
     assert "2.match.json" in capsys.readouterr().out
 
 
@@ -53,14 +53,14 @@ def test_exit_status_says_what_went_wrong(tmp_path, monkeypatch, capsys):
     assert cli.main(["convert", str(other), "-o", out]) == 2
     assert "not a Source 2 demo" in capsys.readouterr().err
 
-    def missing(*a):
+    def missing(*a, **k):
         raise d.Missing("pip install gem-dota (the Dota 2 replay parser, MIT)")
 
     monkeypatch.setattr(d, "convert", missing)
     assert cli.main(["convert", str(other), "-o", out]) == 2
     assert "gem-dota" in capsys.readouterr().err
 
-    def broken(*a):
+    def broken(*a, **k):
         raise RuntimeError("cut short")
 
     monkeypatch.setattr(d, "convert", broken)

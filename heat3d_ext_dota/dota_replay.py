@@ -69,7 +69,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import threading
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -235,8 +237,13 @@ class _Sampler:
         #: Each hero sample's further state, parallel to `raw`.
         self.extra: list[dict[str, Any]] = []
         #: Every other unit once a second: tick, entity index, class, name, team, x, y, z, health, max health,
-        #: facing, the player that owns it (-1 none), its unit name (`_unit_name`, '' for none).
+        #: facing, the player that owns it (-1 none), its unit name index (`m_iUnitNameIndex`, -1 none; `read` turns it
+        #: into the unit's name, see `unit_names`).
         self.units: list[tuple] = []
+        #: Per unit name index: the model ids (`CBodyComponent.m_hModel`) and the entity names its units had, sampled
+        #: rows counted - what `unit_names.place` puts the index on the game's unit list by.
+        self.unit_models: dict[int, Counter] = {}
+        self.unit_entity_names: dict[int, Counter] = {}
         self._live: dict[int, Any] = {}
         self._last_unit = -(10**9)
         self._item_names: dict[int, str] = {}
@@ -301,18 +308,22 @@ class _Sampler:
         item = table.items.get(idx)
         return item[0] if item else None
 
-    def _unit_name(self, e: Any) -> str | None:
+    def _unit_index(self, e: Any, name: str) -> int:
         """
-        What the unit is (`npc_dota_creep_goodguys_ranged`, `npc_dota_neutral_kobold`), from the `UnitNames` string
-        table: the entity's own name says only `npc_dota_creep_lane` or `npc_dota_creep_neutral` for every creep.
+        What the unit is, as the game sends it: `m_iUnitNameIndex`, its place on the game's unit list (-1 when it has
+        none). The entity's own name says only `npc_dota_creep_lane` or `npc_dota_creep_neutral` for every creep; the
+        replay has no table of the unit names (no `UnitNames` string table), so the index, with the unit's model and
+        name kept beside it, is turned into the name once the replay is read (`unit_names`).
         """
-        tables = getattr(self.p, "string_tables", None)
-        table = tables.get_by_name("UnitNames") if tables is not None else None
-        idx = e.get("m_iUnitNameStringTableIndex")
-        if table is None or idx is None or int(idx) < 0:
-            return None
-        item = table.items.get(int(idx))
-        return item[0] if item else None
+        idx = e.get("m_iUnitNameIndex")
+        if not isinstance(idx, int) or idx < 0:
+            return -1
+        model = e.get("CBodyComponent.m_hModel")
+        if isinstance(model, int) and model:
+            self.unit_models.setdefault(idx, Counter())[model] += 1
+        if name:
+            self.unit_entity_names.setdefault(idx, Counter())[name] += 1
+        return idx
 
     def _entity(self, e: Any, op: Any) -> None:
         cls = e.get_class_name()
@@ -364,9 +375,10 @@ class _Sampler:
                 angles = u.get("CBodyComponent.m_angRotation")
                 yaw = float(angles[1]) if isinstance(angles, (list, tuple)) and len(angles) > 1 else None
                 owner = u.get("m_nPlayerOwnerID")
-                self.units.append((tick, index, u.get_class_name(), self._name(u) or "", u.get("m_iTeamNum"), *pos,
+                name = self._name(u) or ""
+                self.units.append((tick, index, u.get_class_name(), name, u.get("m_iTeamNum"), *pos,
                                    u.get("m_iHealth"), u.get("m_iMaxHealth"), yaw,
-                                   owner if isinstance(owner, int) else -1, self._unit_name(u) or ""))
+                                   owner if isinstance(owner, int) else -1, self._unit_index(u, name)))
         r = self._roshan_entity
         if r is not None and r.get("m_lifeState") in (0, None):
             pos = self._pos(r)
@@ -442,12 +454,16 @@ def _parse_with_sampler(path: Path, step: int, keep: Path | None = None) -> tupl
     return match, holder[0] if holder else None, keepers[0] if keepers else None
 
 
-def read(path: str | Path, hz: float = HZ, keep: str | Path | None = None) -> Replay:
+def read(path: str | Path, hz: float = HZ, keep: str | Path | None = None, game: str | None = None,
+         units_list: str | None = None) -> Replay:
     """
     A replay file, read: heroes' tracks at `hz`, the match, and its events in
     place. With `keep` (the output folder), everything else the replay holds
     is kept beside them as it is read (`dota_keep`): `<match>.packets`,
     `.entities` and `.strings.parquet`, counted in `Replay.completeness`.
+    The units are named from the game's unit list (`unit_names`): the file
+    `units_list` (or HEAT3D_DOTA_UNITS), else the install (`game`, else the
+    one Steam knows), read only.
     """
     path = Path(path)
     with path.open("rb") as f:
@@ -484,10 +500,10 @@ def read(path: str | Path, hz: float = HZ, keep: str | Path | None = None) -> Re
     events = _events(match, by_hero, at, sampler)
     events += _more_events(match, by_hero, at)
     events.sort(key=lambda e: (e.tick, e.event))
-    units = [(u[0], round(at(u[0]), 3), *u[1:]) for u in (sampler.units if sampler is not None else [])
-             if end is None or u[0] <= end]
+    units, named = _named_units(sampler, end, at, game, units_list)
     replay = Replay(match_id=int(match.match_id or _id_from_name(path)), players=players, samples=samples,
-                    events=events, info=_info(match, path), hz=hz, units=units, more=_more(match, at))
+                    events=events, info={**_info(match, path), "unitNames": named}, hz=hz, units=units,
+                    more=_more(match, at))
     replay.combat_log = combat_columns(list(getattr(match, "combat_log", [])), at)
     if keeper is not None:
         replay.events += [Event(tick, round(at(tick), 3), event, slot, x, y, None, other, value, text)
@@ -497,6 +513,32 @@ def read(path: str | Path, hz: float = HZ, keep: str | Path | None = None) -> Re
         replay.completeness = keeper.finish(at, str(replay.match_id))
         replay.cross_check = cross_check(replay.players, replay.document.get("matchDetails"))
     return replay
+
+
+def _named_units(sampler: Any, end: int | None, at: Callable[[int], float], game: str | None,
+                 units_list: str | None) -> tuple[list[tuple], dict[str, Any]]:
+    """
+    The sampled units up to `end` on the game clock, each with its unit name (`unit_names.place`) in place of its
+    unit name index, and how the names were found (for the match document).
+    """
+    from . import unit_names
+
+    rows = [u for u in (sampler.units if sampler is not None else []) if end is None or u[0] <= end]
+    names: dict[int, str] = {}
+    listed: tuple = ()
+    source = "none"
+    if any(u[-1] >= 0 for u in rows):
+        try:
+            listed = unit_names.unit_list(game, units_list)
+        except (OSError, ValueError, KeyError) as e:  # a broken list file: the units stay unnamed, the match is read
+            source = f"unreadable list: {type(e).__name__}"
+        if listed:
+            source = "file" if (units_list or os.environ.get(unit_names.ENV)) else "install"
+            names = unit_names.place(sampler.unit_models, sampler.unit_entity_names, listed)
+    units = [(u[0], round(at(u[0]), 3), *u[1:-1], names.get(u[-1], "")) for u in rows]
+    indexed = sum(1 for u in rows if u[-1] >= 0)
+    return units, {"list": source, "listUnits": len(listed), "rows": len(rows), "indexed": indexed,
+                   "named": sum(1 for u in units if u[-1])}
 
 
 def tracks(raw: list[tuple], at: Callable[[int], float], end: int | None = None) -> list[Sample]:
@@ -1169,6 +1211,7 @@ def write(replay: Replay, folder: str | Path) -> tuple[Path, Path]:
     return data, doc
 
 
-def convert(path: str | Path, folder: str | Path, hz: float = HZ) -> tuple[Path, Path]:
+def convert(path: str | Path, folder: str | Path, hz: float = HZ, game: str | None = None,
+            units_list: str | None = None) -> tuple[Path, Path]:
     """One replay into `folder`: read, with everything else it holds kept beside (`dota_keep`), then written."""
-    return write(read(path, hz, keep=folder), folder)
+    return write(read(path, hz, keep=folder, game=game, units_list=units_list), folder)

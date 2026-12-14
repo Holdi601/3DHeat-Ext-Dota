@@ -86,8 +86,11 @@ def test_sampler_follows_each_players_own_hero_and_skips_the_dead():
     tick, slot, x, y, z, hp, mhp, lvl = s.raw[0]
     assert (x, y, z, hp, mhp, lvl) == pytest.approx((-6700.5, -6650.25, 384.0, 600, 700, 3))
     assert s.structures == {"goodguys_tower1_top": pytest.approx((-6100, 1800, 256))}
-    assert s._unit_name(_Entity(800, "CDOTA_BaseNPC_Creep_Lane", m_iUnitNameStringTableIndex=7)) == "dota_goodguys_tower1_top"
-    assert s._unit_name(_Entity(801, "CDOTA_BaseNPC_Creep_Lane")) is None
+    # What a unit is comes as its place on the game's unit list; the model and name are kept to place it by.
+    creep = _Entity(800, "CDOTA_BaseNPC_Creep_Lane", m_iUnitNameIndex=147, **{"CBodyComponent.m_hModel": 99})
+    assert s._unit_index(creep, "npc_dota_creep_lane") == 147
+    assert s._unit_index(_Entity(801, "CDOTA_BaseNPC_Creep_Lane"), "npc_dota_creep_lane") == -1
+    assert s.unit_models == {147: {99: 1}} and s.unit_entity_names == {147: {"npc_dota_creep_lane": 1}}
     hero.fields["m_lifeState"] = 2
     p.run([12])
     assert len(s.raw) == 3

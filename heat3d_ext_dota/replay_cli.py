@@ -70,6 +70,18 @@ def cmd_list(args) -> int:
     return 0 if total else 2
 
 
+def cmd_units(args) -> int:
+    from . import unit_names
+
+    try:
+        n = unit_names.write_list(args.out, args.game)
+    except FileNotFoundError as e:
+        say(str(e))
+        return 2
+    say(f"{n} units -> {args.out}")
+    return 0
+
+
 def cmd_convert(args) -> int:
     from . import dota_replay as d
 
@@ -81,7 +93,7 @@ def cmd_convert(args) -> int:
     failed = unread = done = 0
     for path in files:
         try:
-            data, doc = d.convert(path, args.out, args.hz)
+            data, doc = d.convert(path, args.out, args.hz, game=args.game, units_list=args.units)
         except d.Missing as e:
             say(str(e))
             return 2
@@ -120,9 +132,18 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("convert", help="each replay as 3DHeat tables: <match>.parquet, .match.json and sidecars")
     p.add_argument("replay", nargs="*", help="a .dem replay or a folder of them (default: Dota 2's replays folder)")
     p.add_argument("-o", "--out", required=True, help="the folder to write to")
-    p.add_argument("--game", help=game_help + "; only used without a replay")
+    p.add_argument("--game", help=game_help + "; its replays folder when no replay is given, and its unit list, which "
+                                              "names the creeps (read only)")
+    p.add_argument("--units", help="a unit list written by `units` (for a machine without the game; default: the "
+                                   "HEAT3D_DOTA_UNITS file, else the install's)")
     p.add_argument("--hz", type=float, default=7.5, help="hero samples a second (default 7.5, every fourth tick)")
     p.set_defaults(run=cmd_convert)
+
+    p = sub.add_parser("units", help="the game's unit list (names and models) as a file, for `convert --units` on a "
+                                     "machine without the game")
+    p.add_argument("-o", "--out", required=True, help="the .json to write")
+    p.add_argument("--game", help=game_help)
+    p.set_defaults(run=cmd_units)
 
     args = ap.parse_args(argv)
     return args.run(args)

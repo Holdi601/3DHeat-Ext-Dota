@@ -17,7 +17,7 @@ OUT = ROOT / "docs" / "cli-reference.md"
 #: Each command-line tool: its name, the module that runs it, its verbs.
 COMMANDS = [
     ("heat3d-dota-maps", "heat3d_ext_dota", ["list", "level", "layouts", "catalog", "models"]),
-    ("heat3d-dota-replay", "heat3d_ext_dota.replay_cli", ["list", "convert"]),
+    ("heat3d-dota-replay", "heat3d_ext_dota.replay_cli", ["list", "convert", "units"]),
 ]
 
 
@@ -42,6 +42,12 @@ def outputs():
             f"Footer `heat3d` hints: kind `{d.HINTS['kind']}`, axes {d.HINTS['axes']}.", "",
             "### `<match>.units.parquet`", "", f"Footer kind `{d.UNIT_HINTS['kind']}`; extra columns "
             + cols(d.UNIT_HINTS["columns"]["extra"]) + ".", "",
+            "`unitName` says what the unit is (`npc_dota_creep_goodguys_ranged`, `npc_dota_neutral_kobold`; the entity "
+            "name says only `npc_dota_creep_lane`): the unit's `m_iUnitNameIndex`, its place on the game's unit list "
+            "(the heroes in `npc_heroes.txt` order, then `npc_units.txt`), read from the Dota 2 install or a list "
+            "written by `units` (`--units`, HEAT3D_DOTA_UNITS). A replay of another patch is placed on the list by "
+            "each unit's model (`m_hModel`), in order; a unit it cannot place stays empty. The match document's "
+            "`unitNames` says which list was used and how many unit rows were named.", "",
             "### Map side", "", "In both tables, every row says which side of the map its team plays: `mapSide` (int8) "
             "1 for Radiant (the south-west base), 2 for Dire (the north-east base), 0 for a row of no team (neutral "
             "creeps, spectators); `mapSideFrom` says how: `declared` (the replay states the row's team, Radiant or "

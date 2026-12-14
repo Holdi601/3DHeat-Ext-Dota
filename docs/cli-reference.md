@@ -49,7 +49,8 @@ options:
 
 ```text
 usage: heat3d-dota-maps level [-h] -o OUT [--game GAME]
-                              [--source2viewer SOURCE2VIEWER] [--detail DETAIL]
+                              [--source2viewer SOURCE2VIEWER] [--collision-only]
+                              [--detail DETAIL]
                               [map]
 
 positional arguments:
@@ -64,6 +65,8 @@ options:
   --source2viewer SOURCE2VIEWER
                         Source2Viewer-CLI's path (default: HEAT3D_SOURCE2VIEWER, PATH,
                         then the current folder and this tool's)
+  --collision-only      the collision mesh, trees and buildings untextured (as before
+                        0.8.0; small and quick)
   --detail DETAIL       buildings' vertex clustering cell in game units (default 8; 0
                         keeps every triangle)
 ```
@@ -127,19 +130,21 @@ options:
 ## `heat3d-dota-replay`
 
 ```text
-usage: heat3d-dota-replay [-h] [--version] {list,convert} ...
+usage: heat3d-dota-replay [-h] [--version] {list,convert,units} ...
 
 Dota 2 replays (.dem) into 3DHeat tables
 
 positional arguments:
-  {list,convert}
-    list          where Dota 2 saves replays, and the replays there
-    convert       each replay as 3DHeat tables: <match>.parquet, .match.json and
-                  sidecars
+  {list,convert,units}
+    list                where Dota 2 saves replays, and the replays there
+    convert             each replay as 3DHeat tables: <match>.parquet, .match.json and
+                        sidecars
+    units               the game's unit list (names and models) as a file, for
+                        `convert --units` on a machine without the game
 
 options:
-  -h, --help      show this help message and exit
-  --version       show program's version number and exit
+  -h, --help            show this help message and exit
+  --version             show program's version number and exit
 ```
 
 ### `heat3d-dota-replay list`
@@ -156,7 +161,8 @@ options:
 ### `heat3d-dota-replay convert`
 
 ```text
-usage: heat3d-dota-replay convert [-h] -o OUT [--game GAME] [--hz HZ] [replay ...]
+usage: heat3d-dota-replay convert [-h] -o OUT [--game GAME] [--units UNITS] [--hz HZ]
+                                  [replay ...]
 
 positional arguments:
   replay         a .dem replay or a folder of them (default: Dota 2's replays folder)
@@ -165,8 +171,23 @@ options:
   -h, --help     show this help message and exit
   -o, --out OUT  the folder to write to
   --game GAME    the Dota 2 folder, `dota 2 beta` or its game/dota (default: found in
-                 your Steam libraries); only used without a replay
+                 your Steam libraries); its replays folder when no replay is given,
+                 and its unit list, which names the creeps (read only)
+  --units UNITS  a unit list written by `units` (for a machine without the game;
+                 default: the HEAT3D_DOTA_UNITS file, else the install's)
   --hz HZ        hero samples a second (default 7.5, every fourth tick)
+```
+
+### `heat3d-dota-replay units`
+
+```text
+usage: heat3d-dota-replay units [-h] -o OUT [--game GAME]
+
+options:
+  -h, --help     show this help message and exit
+  -o, --out OUT  the .json to write
+  --game GAME    the Dota 2 folder, `dota 2 beta` or its game/dota (default: found in
+                 your Steam libraries)
 ```
 
 ## Output
@@ -185,7 +206,9 @@ Footer `heat3d` hints: kind `dota2-replay`, axes {'up': 'z', 'flipX': False, 'fl
 
 ### `<match>.units.parquet`
 
-Footer kind `dota2-replay-units`; extra columns `name`, `unitName` (what the unit is: `npc_dota_creep_goodguys_ranged`, `npc_dota_neutral_kobold`; the entity name says only `npc_dota_creep_lane`), `class`, `team`, `health`, `owner`, `match`, `mapSide`, `mapSideFrom`.
+Footer kind `dota2-replay-units`; extra columns `name`, `unitName`, `class`, `team`, `health`, `owner`, `match`, `mapSide`, `mapSideFrom`.
+
+`unitName` says what the unit is (`npc_dota_creep_goodguys_ranged`, `npc_dota_neutral_kobold`; the entity name says only `npc_dota_creep_lane`): the unit's `m_iUnitNameIndex`, its place on the game's unit list (the heroes in `npc_heroes.txt` order, then `npc_units.txt`), read from the Dota 2 install or a list written by `units` (`--units`, HEAT3D_DOTA_UNITS). A replay of another patch is placed on the list by each unit's model (`m_hModel`), in order; a unit it cannot place stays empty. The match document's `unitNames` says which list was used and how many unit rows were named.
 
 ### Map side
 

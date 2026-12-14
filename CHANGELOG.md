@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.2
+
+- Replays: `unitName` is filled on real replays. 0.9.1 looked it up in a `UnitNames` string table that real replays
+  do not have, so the column came out empty on every match. The units send `m_iUnitNameIndex`, their place on the
+  game's unit list (the heroes in `npc_heroes.txt` order, then `npc_units.txt`); that list is now read from the Dota 2
+  install (read only), or from a file written with the new `heat3d-dota-replay units` (`convert --units`, or
+  `HEAT3D_DOTA_UNITS`) on a machine without the game. A replay of an older patch, whose list differs by units added
+  or removed since, is placed on the list by each unit's model (`CBodyComponent.m_hModel`, the game's MurmurHash64B
+  of the model's name), keeping the list's order. Measured on three league replays (2025, 2026): every lane, neutral
+  and siege creep row named. The match document's `unitNames` says which list was used and how many rows were named.
+
 ## 0.9.1
 
 - Replays: the units table has a `unitName` column, what each unit is (`npc_dota_creep_goodguys_ranged`,
