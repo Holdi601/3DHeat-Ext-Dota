@@ -98,8 +98,12 @@ def test_no_rig_for_a_skeleton_that_is_not_a_persons():
     # sides swapped (the left bones on the right): no rig rather than a mirrored one
     swapped = {(k[:-1] + ("R" if k.endswith("L") else "L") if k[-2:] in ("_L", "_R") else k): v for k, v in BONES.items()}
     assert models.rig_entry(models.posed(*_doc(swapped))[1], 1.0) is None
-    # the skull's base under the neck's: joints found wrong, no rig
-    assert models.rig_entry(models.posed(*_doc(dict(BONES, head=(0, 1.4, 0))))[1], 1.0) is None
+    # a crouch (knees above the hips) is still a person; feet above the hips are not
+    crouch = dict(BONES, knee_L=(0.1, 1.05, 0.4), knee_R=(-0.1, 1.05, 0.4), ankle_L=(0.1, 0.08, 0.1),
+                  ankle_R=(-0.1, 0.08, 0.1))
+    assert models.rig_entry(models.posed(*_doc(crouch))[1], 1.0) is not None
+    upside = dict(BONES, ankle_L=(0.1, 1.2, 0), ankle_R=(-0.1, 1.2, 0))
+    assert models.rig_entry(models.posed(*_doc(upside))[1], 1.0) is None
 
 
 def test_joints_from_skinning_where_bones_have_no_position():
