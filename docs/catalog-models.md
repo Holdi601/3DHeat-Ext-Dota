@@ -29,6 +29,15 @@ has a model, poses it at the first frame of its idle animation and writes one
 models in place of its own figures. `--only axe pudge` builds just those and
 keeps the others in the index.
 
+Since 0.10.0 each hero and unit whose skeleton is a person's has a `rig` in
+`model-pack.json`: the joint centres (pelvis, spine, neck, head, hips, knees,
+ankles, shoulders, elbows, wrists) of the pose its `.glb` is written in, in the
+pack's figure frame (x forward, y up, z right), the pose's name (its idle
+animation, or `tpose`/`apose` where the model has none) and the game's bone
+each joint comes from. The viewer bends the figure at these joints. A
+skeleton that is not a person's (beasts, riders on mounts, heroes without
+legs) gets none.
+
 Since 0.8.0 every model is in its materials: each part is one glTF primitive
 per material, with the material's base colour texture (its `g_tColor` times
 its tint, at most 1024 px, JPEG - PNG where alpha is cut out - the same image

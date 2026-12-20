@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.0
+
+- `models`: each hero and unit with a person's skeleton gets a `rig` in `model-pack.json`: the joint centres (pelvis,
+  spine, neck, head, hips, knees, ankles, shoulders, elbows, wrists) of the pose its `.glb` is written in, in the
+  pack's figure frame, with the pose's name (the idle animation, or `tpose`/`apose` for a model without one) and the
+  game's bone each joint comes from. The viewer bends people at their own joints with it. A skeleton that is not a
+  person's (beasts, buildings, wards) or whose sides come out mirrored gets none (`rig.py`).
+
 ## 0.9.2
 
 - Replays: `unitName` is filled on real replays. 0.9.1 looked it up in a `UnitNames` string table that real replays

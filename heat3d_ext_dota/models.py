@@ -19,7 +19,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import dmx, glb, kv, modelpack, vmdl
+from . import dmx, glb, kv, modelpack, rig as rigs, vmdl
 from .catalog import GAME, game_build, read_scripts, unit_class
 
 IDLE = re.compile(r"^(idle|idle_anim|idle1|idle_loop|ACT_DOTA_IDLE)$", re.I)
@@ -45,11 +45,13 @@ def _matrix(t: np.ndarray, r: np.ndarray, s: np.ndarray) -> np.ndarray:
 
 
 class Rig:
-    """A model's joints by name: posed (the idle's first frame) and bind-pose world matrices, glTF metres."""
+    """A model's joints by name: posed (the idle's first frame) and bind-pose world matrices, glTF metres; `pose`
+    the animation posed by ("" = the bind pose)."""
 
-    def __init__(self, world: dict[str, np.ndarray], bind: dict[str, np.ndarray]):
+    def __init__(self, world: dict[str, np.ndarray], bind: dict[str, np.ndarray], pose: str = ""):
         self.world = world
         self.bind = bind
+        self.pose = pose
 
 
 def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None, idle: str = "",
@@ -95,7 +97,7 @@ def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None, 
     names = [n.get("name", "") for n in nodes]
     own = {names[i]: chain(local, world, i) for i in range(len(nodes))}
     rig = Rig({k: (pose[k] if pose is not None and k in pose else v) for k, v in own.items()},
-              {names[i]: chain(rest, bind, i) for i in range(len(nodes))})
+              {names[i]: chain(rest, bind, i) for i in range(len(nodes))}, anim.get("name", "") if anim else "")
     for skin in doc.get("skins", []):
         if "inverseBindMatrices" in skin:
             ibm = glb._accessor(doc, blob, skin["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1)
@@ -269,11 +271,11 @@ def model_lods(gl: Path, dec: Path, model: str, info: vmdl.ModelInfo | None, pos
 
 
 def unit_lods(gl: Path, dec: Path, w: dict, infos: dict[str, vmdl.ModelInfo], painter=None
-              ) -> list[list[tuple[np.ndarray, np.ndarray]]]:
+              ) -> tuple[list[list[tuple[np.ndarray, np.ndarray]]], Rig]:
     """
     A hero's or unit's own levels of detail, each its model's level with its default items' (an item with fewer
     levels keeps its coarsest), in glTF metres. Items share the hero's bones (the game merges them onto the hero's
-    skeleton), so they are posed by the hero's idle.
+    skeleton), so they are posed by the hero's idle. Also returns the body's rig (its joints in that pose).
     """
     sc = w.get("scale", 1.0)
     body, rig = model_lods(gl, dec, w["model"], infos.get(w["model"]), painter=painter, scale=sc)
@@ -282,7 +284,14 @@ def unit_lods(gl: Path, dec: Path, w: dict, infos: dict[str, vmdl.ModelInfo], pa
         if _glb_of(gl, item).exists():
             parts.append(model_lods(gl, dec, item, infos.get(item), pose=rig.world, painter=painter, scale=sc)[0])
     count = max(len(p) for p in parts)
-    return [[m for p in parts for m in p[min(k, len(p) - 1)]] for k in range(count)]
+    return [[m for p in parts for m in p[min(k, len(p) - 1)]] for k in range(count)], rig
+
+
+def rig_entry(rig: Rig, scale: float) -> dict | None:
+    """The unit's `rig` (rig.py) from its body's joints in the pose its file is written in; None where the skeleton
+    is not a person's. The pose is the idle's name, or the bind pose's shape where the model has no idle."""
+    pts, bones = rigs.points_from_bones(rig.world, lambda p: to_figure(p, scale))
+    return rigs.rig_block(pts, bones, pose=rig.pose or rigs.bind_pose_name(pts), armed=False)
 
 
 def collect(files: dict[str, str], items_game: str) -> list[dict]:
@@ -359,10 +368,11 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
                 continue
             painter = s2tex.Painter(images)
             try:
-                lods = unit_lods(tmp / "m", tmp / "d", w, infos, painter)
+                lods, body = unit_lods(tmp / "m", tmp / "d", w, infos, painter)
             except Exception as ex:  # noqa: BLE001 - materials that do not read: the model in one colour
                 say(f"  {w['id']}: materials not read ({ex})")
-                painter, lods = None, unit_lods(tmp / "m", tmp / "d", w, infos)
+                painter = None
+                lods, body = unit_lods(tmp / "m", tmp / "d", w, infos)
             game = [[(to_figure(p, w["scale"]), t) for p, t in level] for level in lods]
             if not game[0]:
                 failed.append(w["id"])
@@ -377,6 +387,9 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
             units[w["id"]] = modelpack.unit_entry(
                 w["id"], built, kind=w["kind"], domain=meta["domain"], name=w["name"], aliases=w["aliases"],
                 type_word=w["type"], source_key=key, model=w["model"], items=w["items"], modelScale=w["scale"])
+            r = rig_entry(body, w["scale"])
+            if r is not None:
+                units[w["id"]]["rig"] = r
     if units:
         # Some models asked for (`--only`): the pack's other models stay in its index.
         if only:
