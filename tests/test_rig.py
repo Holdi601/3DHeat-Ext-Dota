@@ -117,3 +117,12 @@ def test_joints_from_skinning_where_bones_have_no_position():
     pts, used = rig.points_from_skin(pos, bones, weights, names, parents)
     assert np.allclose(pts["knee_l"], [0, 0.5, -0.1]) and used["knee_l"] == "LeftLeg"
     assert np.allclose(pts["hip_l"], [0, 0.9, -0.1])
+
+
+def test_joint_of_rigid_pieces_is_where_they_touch():
+    # no vertex skinned to both: the shin's vertices within 3 cm of the thigh's
+    names, parents = ["pelvis", "LeftUpLeg", "LeftLeg"], [-1, 0, 1]
+    pos = np.array([[0, 0.9, -0.1], [0, 0.52, -0.1], [0, 0.5, -0.1], [0, 0.1, -0.1]], float)
+    bones = np.array([[1], [1], [2], [2]])
+    pts, _used = rig.points_from_skin(pos, bones, np.ones((4, 1)), names, parents)
+    assert np.allclose(pts["knee_l"], [0, 0.5, -0.1])
