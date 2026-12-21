@@ -295,3 +295,15 @@ def test_the_colours_of_a_picture():
 def test_a_flagged_object_is_read_whole():
     got = vmdl.parse_kv3('{ a = subclass: { b = 1 c = resource:"x" } d = [ subclass:{ e = 2 } ] f = "end" }')
     assert got == {"a": {"b": 1, "c": "x"}, "d": [{"e": 2}], "f": "end"}
+
+
+def test_a_part_hidden_by_a_scale_of_nothing_can_still_be_undone():
+    """The game hides a spare weapon by scaling its joint to nothing: tiny in the idle, and never a matrix without a way back."""
+    anims = {"idle": (1.0, {("arm_R", "scale"): [(0, 0, 0), (0, 0, 0)]})}
+    doc, blob = export(BODY, VERTS, TRIS, anims)
+    e = skeleton.Export(doc, blob)
+    sk, _ = skeleton.skeleton(e, e.sample("idle", 15)[1], 1.0)
+    assert np.isfinite(np.linalg.inv(sk.world())).all()
+    (p, _t), = models.posed(doc, blob, idle="idle")[0]
+    arm = p[[k for k, (_, b) in enumerate(VERTS) if b == "arm_R"]]
+    assert 0 < np.ptp(arm, axis=0).max() < 0.02

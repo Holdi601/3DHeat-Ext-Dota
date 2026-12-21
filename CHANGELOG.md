@@ -19,6 +19,8 @@ Who is it, and what is it doing: the model pack holds what 3DHeat needs to move 
   the body then is from the unit), so a viewer can lay the body down where the game breaks it up or lets it vanish.
 - `models`: glowing marks a hero's material adds over its colour (`F_DETAIL`) are in the colour texture.
 - `models`: a skeleton without a neck bone gets a `neck` in its `rig`, between the shoulders.
+- `models`: a part the game hides by scaling its joint to nothing stays tiny instead, so its joints can be moved; a unit
+  that fails is named and no longer ends the run.
 - `models`: units with a material that found no texture, and units in nearly one colour, are named at the end.
 
 ## 0.12.0

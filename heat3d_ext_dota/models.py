@@ -84,6 +84,9 @@ def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None, 
             out = glb._accessor(doc, blob, anim["samplers"][ch["sampler"]]["output"])
             if len(out) and local[node][1] is not None:
                 local[node][{"translation": 0, "rotation": 1, "scale": 2}[path]] = np.asarray(out[0], float)
+    for trs in local:
+        if trs[1] is not None:
+            trs[2] = skeleton.seen(trs[2])
     parent = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
 
     def chain(trs: list, cache: dict, i: int) -> np.ndarray:
@@ -504,10 +507,10 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
         failed = []
         plain: list[str] = []
         flat: list[str] = []
-        for w in wanted:
+        def one(w: dict) -> None:
             if not _glb_of(tmp / "m", w["model"]).exists():
                 failed.append(w["id"])
-                continue
+                return
             try:
                 sk, sources = unit_skeleton(tmp / "m", w, infos)
                 clips = unit_clips(sk, sources, w, infos, fps)
@@ -536,7 +539,7 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
                     skin.levels = {(k, ""): v for (k, _), v in skin.levels.items()}
             if not body or not body[0]:
                 failed.append(w["id"])
-                continue
+                return
             built = modelpack.add_weapon(modelpack.build_lods(figure(body)), figure(weapon))
             key = f"{w['model']}|{','.join(w['items'])}|{w['scale']}|{build}|lods{modelpack.FORMAT}"
             asset = {"source": source, "version": 1, "game": GAME, "gameBuild": build, "unit": w["id"], "scale": 1}
@@ -569,6 +572,15 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
                 units[w["id"]]["portrait"] = f"portraits/{w['id']}.webp"
             except (ValueError, OSError, KeyError) as ex:
                 say(f"  {w['id']}: no portrait ({ex})")
+
+        for w in wanted:
+            try:
+                one(w)
+            except Exception as ex:  # noqa: BLE001 - one unit that fails never costs the others
+                say(f"  {w['id']}: not made ({type(ex).__name__}: {ex})")
+                units.pop(w["id"], None)
+                failed.append(w["id"])
+
         def pictures(names: list[str]) -> dict[str, Path]:
             for k in range(0, len(names), 100):
                 _run([str(tool), "-i", str(pak), "-d", "-f",

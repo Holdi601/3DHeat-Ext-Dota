@@ -223,9 +223,21 @@ def skeleton(body: Export, idle: dict[int, list] | None, scale: float) -> tuple[
     return sk, of
 
 
+#: The game hides a part of a model by scaling its joint to nothing. In the idle such a joint keeps this much of its size:
+#: too small to see, and the way back to the bind pose (which the viewer goes) still exists.
+LEAST_SCALE = 0.01
+
+
+def seen(s: np.ndarray) -> np.ndarray:
+    """A joint's scale with no axis at nothing."""
+    s = np.asarray(s, float)
+    return np.where(np.abs(s) < LEAST_SCALE, np.where(s < 0, -LEAST_SCALE, LEAST_SCALE), s)
+
+
 def _first(e: Export, idle: dict[int, list] | None, i: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     got = (idle or {}).get(i, [None, None, None])
-    return tuple((g[0] if g is not None else r).copy() for g, r in zip(got, e.rest[i]))  # type: ignore[return-value]
+    t, r, s = ((g[0] if g is not None else r).copy() for g, r in zip(got, e.rest[i]))
+    return t, r, seen(s)
 
 
 def add_item(sk: Skeleton, item: Export, idle: dict[int, list] | None) -> dict[int, int]:

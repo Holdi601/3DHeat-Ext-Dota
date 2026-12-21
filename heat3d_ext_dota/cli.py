@@ -114,7 +114,7 @@ def cmd_models(args) -> int:
     size = sum(f.stat().st_size for f in out.glob("*.glb"))
     print(f"{out}: {len(r['units'])} models, {size / 1e6:.1f} MB")
     if r["failed"]:
-        print(f"not exported by Source2Viewer: {', '.join(r['failed'])}", file=sys.stderr)
+        print(f"not made: {', '.join(r['failed'])}", file=sys.stderr)
     return 0 if r["units"] else 1
 
 
