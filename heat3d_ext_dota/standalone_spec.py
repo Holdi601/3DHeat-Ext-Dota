@@ -136,7 +136,8 @@ def _extract_content(game: Path, m: MapSource, out: Path, log) -> list[Path]:
             raise RuntimeError("no model exported")
         if r["failed"]:
             log(f"not exported by Source2Viewer: {', '.join(r['failed'])}")
-        return [pack / "model-pack.json", *(pack / f"{uid}.glb" for uid in r["units"])]
+        return [pack / "model-pack.json", *(pack / f"{uid}.glb" for uid in r["units"]),
+                *(pack / e["clips"]["file"] for e in r["units"].values() if e.get("clips"))]
     raise ValueError(f"no such content: {m.id}")
 
 
@@ -199,7 +200,8 @@ SPEC = Spec(
         existing_outputs=_existing,
         # 0.8.0: the map as the game draws it, in its textures; the collision mesh in its own scene.
         # 0.9.0: normal and metal/roughness maps on the map and the models.
-        output_version="0.9.0",
+        # 0.13.0: the models' joints, clips, icons and portraits (one version for all: the level is made again too).
+        output_version="0.13.0",
         platforms=("windows-x64", "linux-x64", "macos-arm64"),
         # The catalogue and the model pack as content: a game update that brings a hero, item or ability shows.
         contents=_contents, extract_content=_extract_content, catalog_items=_catalog_items,

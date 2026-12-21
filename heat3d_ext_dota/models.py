@@ -19,7 +19,7 @@ from typing import Callable
 
 import numpy as np
 
-from . import dmx, glb, kv, modelpack, rig as rigs, vmdl
+from . import dmx, glb, heroes as scripts, kv, modelpack, portrait, rig as rigs, skeleton, vmdl
 from .catalog import GAME, game_build, read_scripts, unit_class
 
 IDLE = re.compile(r"^(idle|idle_anim|idle1|idle_loop|ACT_DOTA_IDLE)$", re.I)
@@ -55,13 +55,14 @@ class Rig:
 
 
 def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None, idle: str = "",
-          skip: set[str] | frozenset = frozenset(), paint=None) -> tuple[list[tuple[np.ndarray, np.ndarray]], Rig]:
+          skip: set[str] | frozenset = frozenset(), paint=None, bones=None) -> tuple[list[tuple[np.ndarray, np.ndarray]], Rig]:
     """
     Every mesh of a glTF export in its idle pose (the first frame of the animation `idle`, else of one named like an
     idle, else the bind pose), in glTF metres. `pose` gives joints' world matrices by name (a hero's, for its items,
-    which share the hero's bones): a joint the hero has follows the hero, the item's own others keep its pose.
+    which share the hero's bones): a joint the hero has follows the hero, the item's own others hang on them.
     `skip`: render meshes left out (the export names a mesh node `<model>.<mesh>`). `paint(positions, triangles,
-    primitive)` is called for every mesh kept, posed (the materials, s2tex.Painter).
+    primitive)` is called for every mesh kept, posed (the materials, s2tex.Painter), and
+    `bones(positions, triangles, joint names, joint numbers, weights)` (the skin, skeleton.Skin).
     """
     nodes = doc.get("nodes", [])
     local = [list(_trs(n)) for n in nodes]
@@ -95,8 +96,10 @@ def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None, 
     world: dict[int, np.ndarray] = {}
     bind: dict[int, np.ndarray] = {}
     names = [n.get("name", "") for n in nodes]
+    if pose is not None:  # the hero's joints first, the item's own chains end at them
+        world.update({i: pose[n] for i, n in enumerate(names) if n in pose})
     own = {names[i]: chain(local, world, i) for i in range(len(nodes))}
-    rig = Rig({k: (pose[k] if pose is not None and k in pose else v) for k, v in own.items()},
+    rig = Rig(own,
               {names[i]: chain(rest, bind, i) for i in range(len(nodes))}, anim.get("name", "") if anim else "")
     for skin in doc.get("skins", []):
         if "inverseBindMatrices" in skin:
@@ -123,12 +126,16 @@ def posed(doc: dict, blob: bytes, *, pose: dict[str, np.ndarray] | None = None, 
                 if raw.dtype.kind in "iu":
                     ws = ws / np.iinfo(raw.dtype).max
                 p = _blend(p, mats, js, ws)
+                on = [names[ji] for ji in skin["joints"]]
             else:
                 m = chain(local, world, i)
                 p = p @ m[:3, :3].T + m[:3, 3]
+                on, js, ws = [names[parent[i]] if i in parent else names[i]], np.zeros((len(p), 1), np.int64), np.ones((len(p), 1))
             meshes.append((p, t))
             if paint is not None:
                 paint(p, t, prim)
+            if bones is not None:
+                bones(p, t, on, js, ws)
     return meshes, rig
 
 
@@ -163,9 +170,18 @@ def to_figure(gl: np.ndarray, scale: float) -> np.ndarray:
     return np.stack([gl[:, 2], gl[:, 1], -gl[:, 0]], axis=1) * scale
 
 
+#: Item slots that hold what a hero fights with.
+WEAPON_SLOTS = ("weapon", "offhand_weapon")
+
+
 def default_items(items_game: str) -> dict[str, list[str]]:
     """Each hero's default item models (`prefab default_item`), by hero id."""
-    out: dict[str, list[str]] = {}
+    return {hero: [m for m, _slot in got] for hero, got in default_slots(items_game).items()}
+
+
+def default_slots(items_game: str) -> dict[str, list[tuple[str, str]]]:
+    """Each hero's default item models with their slots (`weapon` where the item names none), by hero id."""
+    out: dict[str, list[tuple[str, str]]] = {}
     slots: set[tuple[str, str]] = set()
     items = (kv.parse(items_game).get("items_game") or {}).get("items") or {}
     for entry in items.values():
@@ -181,7 +197,7 @@ def default_items(items_game: str) -> dict[str, list[str]]:
             if slot in slots or "persona" in slot[1]:
                 continue
             slots.add(slot)
-            out.setdefault(hero, []).append(model)
+            out.setdefault(hero, []).append((model, slot[1]))
     return out
 
 
@@ -215,13 +231,14 @@ def decompile(tool: Path, pak: Path, models: list[str], out: Path) -> dict[str, 
     return infos
 
 
-def export(tool: Path, pak: Path, models: list[str], out: Path, idles: dict[str, str] | None = None,
+def export(tool: Path, pak: Path, models: list[str], out: Path, clips: dict[str, set[str]] | None = None,
            materials: bool = True) -> None:
-    """Source2Viewer exporting `models` (their finest level, with their idle animations) to `out` as .glb, in batches;
+    """Source2Viewer exporting `models` (their finest level, with the animations `clips` names for each and those
+    named like an idle) to `out` as .glb, in batches;
     with `materials`, their textures as PNGs beside them (s2tex reads them)."""
-    for k in range(0, len(models), 40):
-        batch = models[k:k + 40]
-        names = sorted({(idles or {}).get(m) for m in batch} - {None, ""} | {"idle", "idle_anim", "idle1", "idle_loop"})
+    for k in range(0, len(models), 12):  # few at once: every animation name goes on the command line
+        batch = models[k:k + 12]
+        names = sorted(set().union(*((clips or {}).get(m, set()) for m in batch)) - {""} | {"idle", "idle_anim", "idle1", "idle_loop"})
         _run([str(tool), "-i", str(pak), "-d", "-f", ",".join(_vmdl_c(m) for m in batch), "-o", str(out),
               "--gltf_export_format", "glb", "--gltf_export_animations", "--gltf_animation_list", ",".join(names),
               *(["--gltf_export_materials"] if materials else [])])
@@ -232,11 +249,12 @@ def _glb_of(out: Path, model: str) -> Path:
 
 
 def model_lods(gl: Path, dec: Path, model: str, info: vmdl.ModelInfo | None, pose: dict | None = None,
-               painter=None, scale: float = 1.0) -> tuple[list[list[tuple[np.ndarray, np.ndarray]]], Rig]:
+               painter=None, scale: float = 1.0, take=None) -> tuple[list[list[tuple[np.ndarray, np.ndarray]]], Rig]:
     """
     A model's own levels of detail, finest first, each as its meshes posed (glTF metres): the finest from the glTF
     export, whole; the coarser ones from the decompiled render meshes, posed by the same skeleton. A level whose mesh
-    files are missing ends the list. `pose`: the hero's joints, for an item.
+    files are missing ends the list. `pose`: the hero's joints, for an item. `take(level, positions, triangles, joint
+    names, joint numbers, weights)` gets every mesh, positions in glTF metres (the skin).
     """
     doc, blob = glb.read(_glb_of(gl, model))
     paint = None
@@ -253,9 +271,9 @@ def model_lods(gl: Path, dec: Path, model: str, info: vmdl.ModelInfo | None, pos
                   else np.zeros((len(p), 2), np.float32))
             painter.add(to_figure(p, scale), t, s2tex._uv(uv, painter.looks[li]), li)
     fine, rig = posed(doc, blob, pose=pose, idle=info.idle if info else "", skip=info.hidden if info else frozenset(),
-                      paint=paint)
+                      paint=paint, bones=None if take is None else lambda *a: take(0, *a))
     lods = [[(p, t) for p, t in fine if len(t)]]
-    for names in (info.lods[1:] if info else []):
+    for n, names in enumerate(info.lods[1:] if info else [], 1):
         level = []
         for name in names:
             f = dec / info.files[name]
@@ -263,28 +281,143 @@ def model_lods(gl: Path, dec: Path, model: str, info: vmdl.ModelInfo | None, pos
                 return lods, rig
             mesh = dmx.read_mesh(f)
             if len(mesh.triangles):
-                level.append((skinned(mesh, rig), mesh.triangles))
+                p = skinned(mesh, rig)
+                level.append((p, mesh.triangles))
+                if take is not None:
+                    if mesh.joint_index is None or not mesh.joints:
+                        take(n, p, mesh.triangles, [""], np.zeros((len(p), 1), np.int64), np.ones((len(p), 1)))
+                    else:
+                        take(n, p, mesh.triangles, mesh.joints, np.clip(mesh.joint_index, 0, len(mesh.joints) - 1),
+                             mesh.joint_weight)
         if not level:
             break
         lods.append(level)
     return lods, rig
 
 
-def unit_lods(gl: Path, dec: Path, w: dict, infos: dict[str, vmdl.ModelInfo], painter=None
-              ) -> tuple[list[list[tuple[np.ndarray, np.ndarray]]], Rig]:
+def unit_parts(gl: Path, dec: Path, w: dict, infos: dict[str, vmdl.ModelInfo], painter=None, skin=None
+               ) -> tuple[list, list, Rig]:
     """
-    A hero's or unit's own levels of detail, each its model's level with its default items' (an item with fewer
-    levels keeps its coarsest), in glTF metres. Items share the hero's bones (the game merges them onto the hero's
-    skeleton), so they are posed by the hero's idle. Also returns the body's rig (its joints in that pose).
+    A hero's or unit's own levels of detail in glTF metres: its body with its default items, its weapon apart (each
+    model's level, an item with fewer levels keeps its coarsest), and the body's rig (its joints in the idle). Items
+    share the hero's bones (the game merges them onto the hero's skeleton), so they are posed by the hero's idle.
+    `skin` (skeleton.Skin, its skeleton with every model's joints) gets every vertex's joints.
     """
     sc = w.get("scale", 1.0)
-    body, rig = model_lods(gl, dec, w["model"], infos.get(w["model"]), painter=painter, scale=sc)
-    parts = [body]
+    joints = skin.sk.index() if skin is not None else {}
+    weapons = set(w.get("weapons", []))
+    got: dict[str, list] = {"": [], "weapon": []}
+
+    def taker(piece: str, held: list):
+        def take(level, p, t, names, js, ws):
+            held.append((level, piece, to_figure(p, sc), t, np.array([joints.get(n, 0) for n in names])[js], ws))
+        return take if skin is not None else None
+
+    held: list = []
+    body, rig = model_lods(gl, dec, w["model"], infos.get(w["model"]), painter=painter, scale=sc, take=taker("", held))
+    got[""].append((body, held))
     for item in w["items"]:
         if _glb_of(gl, item).exists():
-            parts.append(model_lods(gl, dec, item, infos.get(item), pose=rig.world, painter=painter, scale=sc)[0])
-    count = max(len(p) for p in parts)
-    return [[m for p in parts for m in p[min(k, len(p) - 1)]] for k in range(count)], rig
+            piece, held = "weapon" if item in weapons else "", []
+            lods = model_lods(gl, dec, item, infos.get(item), pose=rig.world, painter=painter, scale=sc,
+                              take=taker(piece, held))[0]
+            got[piece].append((lods, held))
+    count = max(len(lods) for parts in got.values() for lods, _ in parts)
+    out = {}
+    for piece, parts in got.items():
+        parts = [(lods, held) for lods, held in parts if lods and lods[0]]
+        out[piece] = [[m for lods, _ in parts for m in lods[min(k, len(lods) - 1)]] for k in range(count)] if parts else []
+        for k in range(count if skin is not None else 0):
+            for lods, held in parts:
+                for h in held:
+                    if h[0] == min(k, len(lods) - 1):
+                        skin.add(k, *h[1:])
+    return out[""], out["weapon"], rig
+
+
+def unit_lods(gl: Path, dec: Path, w: dict, infos: dict[str, vmdl.ModelInfo], painter=None
+              ) -> tuple[list[list[tuple[np.ndarray, np.ndarray]]], Rig]:
+    """`unit_parts` with the weapon among the body's meshes."""
+    body, weapon, rig = unit_parts(gl, dec, w, infos, painter)
+    return [m + (weapon[k] if weapon else []) for k, m in enumerate(body)], rig
+
+
+def unit_skeleton(gl: Path, w: dict, infos: dict[str, vmdl.ModelInfo]) -> tuple[skeleton.Skeleton, list]:
+    """The unit's skeleton in its idle, its items' own joints hung on it, and what its clips are read from:
+    (export, node -> joint, model) of the body and of each item."""
+    def first(e: skeleton.Export, model: str):
+        """The idle's first frame, the animation `posed` stands the model in."""
+        info = infos.get(model)
+        names = [a.get("name", "") for a in e.doc.get("animations", [])]
+        name = (next((n for n in names if info and info.idle and n.lower() == info.idle.lower()), None)
+                or next((n for n in names if IDLE.match(n)), None) or next((n for n in names if "idle" in n.lower()), None))
+        got = e.sample(name, skeleton.FPS) if name else None
+        return got[1] if got else None
+
+    body = skeleton.Export(*glb.read(_glb_of(gl, w["model"])))
+    sk, of = skeleton.skeleton(body, first(body, w["model"]), w.get("scale", 1.0))
+    sources = [(body, of, w["model"])]
+    for item in w["items"]:
+        if _glb_of(gl, item).exists():
+            e = skeleton.Export(*glb.read(_glb_of(gl, item)))
+            sources.append((e, skeleton.add_item(sk, e, first(e, item)), item))
+    return sk, sources
+
+
+def unit_clips(sk: skeleton.Skeleton, sources: list, w: dict, infos: dict[str, vmdl.ModelInfo],
+               fps: float = skeleton.FPS) -> dict[str, skeleton.Clip]:
+    """The unit's clips by name (heroes.clip_plan), its items' own joints moving with them where the item has an
+    animation for the same activity."""
+    info = infos.get(w["model"])
+    if info is None:
+        return {}
+    out: dict[str, skeleton.Clip] = {}
+    made: dict[str, skeleton.Clip | None] = {}
+    for name, (anim, at) in scripts.clip_plan(info, w.get("abilities", {}), w.get("attackPoint")).items():
+        key = f"{anim.name}|{at}"
+        if key not in made:
+            use = []
+            for k, (e, of, model) in enumerate(sources):
+                same = infos[model].play(anim.activity) if k and model in infos and anim.activity else None
+                use.append((e, of, anim.name if not k else same.name if same else "", not k))
+            clip = skeleton.clip_of(sk, use, fps)
+            if clip is not None:
+                clip.loop, clip.event_at = anim.loop, at
+                clip = skeleton.in_place(sk, clip)
+                if anim.part and info.parts.get(anim.part):
+                    clip.only = skeleton.weighted(sk, info.parts[anim.part])
+            made[key] = clip
+        if made[key] is not None:
+            out[name] = made[key]
+    return out
+
+
+def clip_names(wanted: list[dict], infos: dict[str, vmdl.ModelInfo]) -> dict[str, set[str]]:
+    """Each model's animations the pack needs: its idle and, for a unit's body, its clips; for an item, its
+    animations of the same activities."""
+    out = {m: {i.idle} for m, i in infos.items()}
+    for w in wanted:
+        if w["model"] not in infos:
+            continue
+        plan = [a for a, _ in scripts.clip_plan(infos[w["model"]], w.get("abilities", {}), None).values()]
+        out[w["model"]] |= {a.name for a in plan}
+        for item in w["items"]:
+            for a in plan:
+                same = infos[item].play(a.activity) if item in infos and a.activity else None
+                if same:
+                    out[item].add(same.name)
+    return out
+
+
+def head_of(sk: skeleton.Skeleton | None, r: dict | None) -> list[float] | None:
+    """Where the unit's head is: its rig's, else the joint called head (a rider's before his mount's: the highest)."""
+    if r is not None:
+        return r["points"]["head"]
+    if sk is None:
+        return None
+    world = sk.world()
+    heads = [i for i, n in enumerate(sk.names) if "head" in rigs.words(n)]
+    return [float(x) for x in world[max(heads, key=lambda i: world[i][1, 3])][:3, 3]] if heads else None
 
 
 def rig_entry(rig: Rig, scale: float) -> dict | None:
@@ -297,7 +430,8 @@ def rig_entry(rig: Rig, scale: float) -> dict | None:
 def collect(files: dict[str, str], items_game: str) -> list[dict]:
     """What to build: each hero and model-bearing unit, with its model, items, scale and names."""
     wanted: list[dict] = []
-    defaults = default_items(items_game) if items_game else {}
+    defaults = default_slots(items_game) if items_game else {}
+    shared = kv.parse(files.get("scripts/npc/npc_abilities.txt", "")).get("DOTAAbilities") or {}
     base: dict = {}
     heroes: dict[str, dict] = {}
     for path, text in sorted(files.items()):
@@ -311,8 +445,12 @@ def collect(files: dict[str, str], items_game: str) -> list[dict]:
         if not model or "HeroID" not in entry:
             continue
         short = hid.removeprefix("npc_dota_hero_")
+        worn = [(m, slot) for m, slot in defaults.get(hid, []) if hid not in scripts.BARE_HANDED or slot not in WEAPON_SLOTS]
         name = entry.get("workshop_guide_name") or short.replace("_", " ").title()
-        wanted.append({"id": short, "model": model, "items": defaults.get(hid, []), "kind": "hero",
+        wanted.append({"id": short, "model": model, "items": [m for m, _ in worn], "kind": "hero",
+                       "weapons": [m for m, slot in worn if slot in WEAPON_SLOTS],
+                       "abilities": scripts.abilities(entry, shared),
+                       "attackPoint": scripts.number(entry.get("AttackAnimationPoint", base.get("AttackAnimationPoint"))),
                        "scale": float(entry.get("ModelScale", base.get("ModelScale", 1)) or 1),
                        "name": name, "aliases": [hid, name], "type": "hero"})
     units = kv.parse(files.get("scripts/npc/npc_units.txt", "")).get("DOTAUnits") or {}
@@ -330,11 +468,13 @@ def collect(files: dict[str, str], items_game: str) -> list[dict]:
         name = names.get(uid.lower(), "") or short.replace("_", " ").title()
         wanted.append({"id": short, "model": model, "items": [], "kind": unit_class(uid, entry),
                        "scale": float(entry.get("ModelScale", 1) or 1), "name": name,
+                       "abilities": scripts.abilities(entry, shared),
+                       "attackPoint": scripts.number(entry.get("AttackAnimationPoint")),
                        "aliases": [uid], "type": unit_class(uid, entry)})
     return wanted
 
 
-def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: list[str] | None = None,
+def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: list[str] | None = None, fps: float = skeleton.FPS,
                say: Callable[[str], None] = print, work: Path | None = None) -> dict:
     pak = folder / "pak01_dir.vpk"
     build = game_build(folder)
@@ -351,7 +491,7 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
         say(f"reading the levels of detail of {len(models)} models for {len(wanted)} heroes and units")
         infos = decompile(tool, pak, models, tmp / "d")
         say(f"exporting {len(models)} models")
-        export(tool, pak, models, tmp / "m", {m: i.idle for m, i in infos.items()})
+        export(tool, pak, models, tmp / "m", clip_names(wanted, infos))
         from . import s2tex
 
         # Masks the glTF export leaves out (metal, specular), straight from the package.
@@ -362,37 +502,87 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
         images = s2tex.Images(tmp / "m", s2tex.MODEL_SIDE, s2tex.MODEL_SURFACE_SIDE)
         units: dict[str, dict] = {}
         failed = []
+        plain: list[str] = []
+        flat: list[str] = []
         for w in wanted:
             if not _glb_of(tmp / "m", w["model"]).exists():
                 failed.append(w["id"])
                 continue
+            try:
+                sk, sources = unit_skeleton(tmp / "m", w, infos)
+                clips = unit_clips(sk, sources, w, infos, fps)
+            except Exception as ex:  # noqa: BLE001 - a skeleton that does not read: the figure still stands
+                say(f"  {w['id']}: no skeleton ({ex})")
+                sk, clips = None, {}
+
+            def parts(painter):
+                skin = skeleton.Skin(sk) if sk is not None else None
+                return (*unit_parts(tmp / "m", tmp / "d", w, infos, painter, skin), skin)
+
             painter = s2tex.Painter(images)
             try:
-                lods, body = unit_lods(tmp / "m", tmp / "d", w, infos, painter)
+                body, weapon, rig, skin = parts(painter)
             except Exception as ex:  # noqa: BLE001 - materials that do not read: the model in one colour
                 say(f"  {w['id']}: materials not read ({ex})")
                 painter = None
-                lods, body = unit_lods(tmp / "m", tmp / "d", w, infos)
-            game = [[(to_figure(p, w["scale"]), t) for p, t in level] for level in lods]
-            if not game[0]:
+                body, weapon, rig, skin = parts(None)
+
+            def figure(levels):
+                return [[(to_figure(p, w["scale"]), t) for p, t in level] for level in levels]
+
+            if not any(body):
+                body, weapon = weapon, []
+                if skin is not None:  # nothing but a weapon: it is the body
+                    skin.levels = {(k, ""): v for (k, _), v in skin.levels.items()}
+            if not body or not body[0]:
                 failed.append(w["id"])
                 continue
-            built = modelpack.build_lods(game)
+            built = modelpack.add_weapon(modelpack.build_lods(figure(body)), figure(weapon))
             key = f"{w['model']}|{','.join(w['items'])}|{w['scale']}|{build}|lods{modelpack.FORMAT}"
             asset = {"source": source, "version": 1, "game": GAME, "gameBuild": build, "unit": w["id"], "scale": 1}
             meta = {"unit": w["id"], "kind": w["kind"], "domain": "person",
                     "anchor": "ground", "pivots": {}}
             modelpack.write_unit_glb(out_dir / f"{w['id']}.glb", built, meta, asset,
-                                     None if painter is None or painter.empty else painter)
+                                     None if painter is None or painter.empty else painter, skin)
             units[w["id"]] = modelpack.unit_entry(
                 w["id"], built, kind=w["kind"], domain=meta["domain"], name=w["name"], aliases=w["aliases"],
                 type_word=w["type"], source_key=key, model=w["model"], items=w["items"], modelScale=w["scale"])
-            r = rig_entry(body, w["scale"])
+            if skin is not None:
+                units[w["id"]]["joints"] = len(skin.kept)
+                if "death" in clips:
+                    dead = clips["death"]
+                    dead.end, dead.away = skeleton.ending(sk, skin, dead)
+                if clips:
+                    file = f"{w['id']}.clips.glb"
+                    skeleton.write_clips(out_dir / file, sk, skin.kept, clips, source)
+                    units[w["id"]]["clips"] = skeleton.clips_entry(file, clips, fps)
+            bare = [] if painter is None else sorted({k.name for k in painter.looks if k.image is None and k.kind != "glass"})
+            if bare or painter is None:
+                flat.append(f"{w['id']} ({', '.join(bare) or 'all'})")
+            r = rig_entry(rig, w["scale"])
             if r is not None:
                 units[w["id"]]["rig"] = r
+            try:
+                differ = portrait.draw(out_dir / f"{w['id']}.glb", out_dir / "portraits" / f"{w['id']}.webp", head_of(sk, r))
+                if differ < portrait.ONE_COLOUR:
+                    plain.append(f"{w['id']} ({differ:.0f})")
+                units[w["id"]]["portrait"] = f"portraits/{w['id']}.webp"
+            except (ValueError, OSError, KeyError) as ex:
+                say(f"  {w['id']}: no portrait ({ex})")
+        def pictures(names: list[str]) -> dict[str, Path]:
+            for k in range(0, len(names), 100):
+                _run([str(tool), "-i", str(pak), "-d", "-f",
+                      ",".join(f"{scripts.ICONS}{n}_png.vtex_c" for n in names[k:k + 100]), "-o", str(tmp / "i")])
+            return {n: p for n in names if (p := tmp / "i" / f"{scripts.ICONS}{n}_png.png").is_file()}
+
+        if flat:
+            say(f"materials without a texture (drawn in one colour): {'; '.join(flat)}")
+        if plain:
+            say(f"nearly one colour, worth a look: {', '.join(plain)}")
+        icons = scripts.write_icons(out_dir, wanted, pictures)
     if units:
         # Some models asked for (`--only`): the pack's other models stay in its index.
         if only:
             units = {**modelpack.read_units(out_dir), **units}
-        modelpack.write_index(out_dir, GAME, build, source, units)
+        modelpack.write_index(out_dir, GAME, build, source, units, icons)
     return {"units": units, "failed": failed}

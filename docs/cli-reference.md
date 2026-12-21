@@ -111,7 +111,7 @@ options:
 ### `heat3d-dota-maps models`
 
 ```text
-usage: heat3d-dota-maps models [-h] [-o OUT] [--only ONLY [ONLY ...]] [--game GAME]
+usage: heat3d-dota-maps models [-h] [-o OUT] [--only ONLY [ONLY ...]] [--fps FPS] [--game GAME]
                                [--source2viewer SOURCE2VIEWER]
 
 options:
@@ -120,6 +120,7 @@ options:
                         else ./dota)
   --only ONLY [ONLY ...]
                         just the heroes or units whose id contains these
+  --fps FPS             keys per second of the animation clips (default 15)
   --game GAME           the Dota 2 folder, `dota 2 beta` or its game/dota (default:
                         found in your Steam libraries)
   --source2viewer SOURCE2VIEWER

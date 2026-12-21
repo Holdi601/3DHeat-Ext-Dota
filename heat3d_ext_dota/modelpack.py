@@ -36,7 +36,7 @@ VERT_CAP = 65000
 #: Changes with how levels are made, so packs written before are told apart (`unit_entry`'s key). 3: the models'
 #: materials (base colour textures, material colours) are written; 4: and the finest level's normal and
 #: metal/roughness maps.
-FORMAT = 4
+FORMAT = 5
 
 
 def weld(v: np.ndarray, f: np.ndarray, tol: float = 1e-5) -> tuple[np.ndarray, np.ndarray]:
@@ -102,6 +102,8 @@ class Lod:
     tris: int = 0
     simplified: bool = False
     source: int = 0
+    #: Parts that are not the body: part name -> what they are ("weapon").
+    pieces: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -166,6 +168,34 @@ def build_lods(levels: list[list[tuple[np.ndarray, np.ndarray]]], budgets: tuple
     return Built(lods)
 
 
+#: A weapon simplified with its body keeps at least this many triangles.
+WEAPON_MIN = 80
+
+
+def add_weapon(built: Built, levels: list[list[tuple[np.ndarray, np.ndarray]]]) -> Built:
+    """The unit's weapon (its own levels, finest first) as a part of its own on every level: `hull.<n>` after the
+    body's, taken from the same level as the body and simplified as much as the body was."""
+    merged = [_merge(level) for level in levels]
+    if not merged or not len(merged[0][1]):
+        return built
+    body: dict[int, int] = {}
+    for lod in built.lods:
+        if not lod.simplified:
+            body[lod.source] = lod.tris
+    for lod in built.lods:
+        v, f = merged[min(lod.source, len(merged) - 1)]
+        if lod.simplified and body.get(lod.source):
+            want = max(WEAPON_MIN, int(len(f) * lod.tris / body[lod.source]))
+            v, f = simplify(v, f, want) if want < len(f) else (v, f)
+        n = len(lod.parts)
+        for k, chunk in enumerate(split(v, f).values()):
+            name = "hull" if n + k == 0 else f"hull.{n + k + 1}"
+            lod.parts[name] = chunk
+            lod.pieces[name] = "weapon"
+            lod.tris += len(chunk[1])
+    return built
+
+
 def part_order(name: str) -> tuple[int, int]:
     """`hull`, `hull.2`, ..., then the other parts in PARTS order."""
     base, _, n = name.partition(".")
@@ -178,6 +208,11 @@ class _Bin:
         self.size = 0
         self.views: list[dict] = []
         self.accessors: list[dict] = []
+        self._at: list[int] = []  # each view's chunk
+
+    def chunks_of(self, view: int) -> bytes:
+        """The bytes of a buffer view added before."""
+        return self.chunks[self._at[view]]
 
     def add(self, data: bytes, target: int) -> int:
         pad = (-self.size) % 4
@@ -188,6 +223,7 @@ class _Bin:
         if target:
             view["target"] = target
         self.views.append(view)
+        self._at.append(len(self.chunks))
         self.chunks.append(data)
         self.size += len(data)
         return len(self.views) - 1
@@ -205,10 +241,11 @@ class _Bin:
         return {"primitives": [{"attributes": {"POSITION": pa}, "indices": len(self.accessors) - 1, "mode": 4}]}
 
 
-def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict, painter=None) -> int:
+def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict, painter=None, skin=None) -> int:
     """Writes one unit. With `painter` (s2tex.Painter) every part of every level is drawn in the model's materials:
     one primitive per material with its base colour texture and the material's colour per vertex, the finest level
-    with the material's normal and metal/roughness maps too."""
+    with the material's normal and metal/roughness maps too. With `skin` (skeleton.Skin) every vertex names its joints
+    and the unit's skeleton is written (`skeleton.write_skin`; the joints kept are left in `skin.kept`)."""
     b = _Bin()
     mats = None
     if painter is not None:
@@ -217,6 +254,7 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict, pai
         mats = Materials(painter, b.add)
     meshes: list[dict] = []
     nodes: list[dict] = [{"name": "unit", "children": [], "extras": meta}]
+    to_skin: list[tuple[dict, int, str, bool]] = []
 
     def add_node(name: str, parent: int, v=None, f=None, extras=None, painted: bool = False,
                  finest: bool = False) -> int:
@@ -241,7 +279,11 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict, pai
                 ex = {"joint": "yaw", "pivot": built.pivots["turret"]}
             elif part == "gun" and "gun" in built.pivots:
                 ex = {"joint": "pitch", "pivot": built.pivots["gun"], "parent": "turret" if "turret" in built.pivots else None}
-            add_node(part, li, v, f, ex, painted=True, finest=k == 0)
+            elif part in lod.pieces:
+                ex = {"piece": lod.pieces[part]}
+            n = nodes[add_node(part, li, v, f, ex, painted=True, finest=k == 0)]
+            if skin is not None and "mesh" in n:
+                to_skin.append((meshes[n["mesh"]], lod.source, lod.pieces.get(part, ""), not lod.simplified))
     if built.dm:
         di = add_node("dm", 0)
         for name, v, f, extras in built.dm:
@@ -253,6 +295,11 @@ def write_unit_glb(path: Path, built: Built, meta: dict, asset_extras: dict, pai
     }
     if mats is not None:
         mats.into(gltf)
+    if skin is not None:
+        from . import skeleton
+
+        skin.kept = skeleton.write_skin(gltf, b, skin.sk, skin, to_skin)
+        gltf["buffers"][0]["byteLength"] = b.size
     js = json.dumps(gltf, separators=(",", ":")).encode()
     js += b" " * ((-len(js)) % 4)
     binb = b"".join(b.chunks)
@@ -297,7 +344,8 @@ def read_units(folder: Path) -> dict[str, dict]:
 KEEP = ("scale",)
 
 
-def write_index(folder: Path, game: str, game_build: str, source: str, units: dict[str, dict]) -> Path:
+def write_index(folder: Path, game: str, game_build: str, source: str, units: dict[str, dict],
+                icons: dict[str, str] | None = None) -> Path:
     out = folder / "model-pack.json"
     for e in units.values():
         e.setdefault("gameBuild", game_build)
@@ -310,6 +358,9 @@ def write_index(folder: Path, game: str, game_build: str, source: str, units: di
         old = {}
     if isinstance(old, dict):
         doc.update({k: old[k] for k in KEEP if k in old})
+        icons = {**(old.get("icons") or {}), **(icons or {})}
+    if icons:
+        doc["icons"] = dict(sorted(icons.items()))
     tmp = out.with_suffix(".json.part")
     tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     tmp.replace(out)

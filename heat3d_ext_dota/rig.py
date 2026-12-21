@@ -263,9 +263,11 @@ def _shared(pos: np.ndarray, wa: np.ndarray, wz: np.ndarray) -> np.ndarray | Non
 
 
 def _fill(pts: dict[str, list[float]]) -> None:
-    """The pelvis between the hips where the skeleton has no pelvis of its own."""
+    """The pelvis between the hips and the neck between the shoulders where the skeleton has none of its own."""
     if "pelvis" not in pts and "hip_l" in pts and "hip_r" in pts:
         pts["pelvis"] = [float(x) for x in (np.asarray(pts["hip_l"]) + np.asarray(pts["hip_r"])) / 2]
+    if "neck" not in pts and "shoulder_l" in pts and "shoulder_r" in pts:
+        pts["neck"] = [float(x) for x in (np.asarray(pts["shoulder_l"]) + np.asarray(pts["shoulder_r"])) / 2]
 
 
 def humanoid(pts: dict) -> str:

@@ -109,7 +109,7 @@ def cmd_models(args) -> int:
         return 2
     out = Path(args.out) if args.out else _levels("model-packs", "dota")
     out.mkdir(parents=True, exist_ok=True)
-    r = models.write_pack(folder, tool, out, source=f"heat3d-dota-maps {__version__}", only=args.only,
+    r = models.write_pack(folder, tool, out, source=f"heat3d-dota-maps {__version__}", only=args.only, fps=args.fps,
                           say=lambda text: print(text, file=sys.stderr))
     size = sum(f.stat().st_size for f in out.glob("*.glb"))
     print(f"{out}: {len(r['units'])} models, {size / 1e6:.1f} MB")
@@ -161,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("models", help="hero and unit models as a local model pack for the viewer")
     p.add_argument("-o", "--out", help="the folder to write (default $HEAT3D_LEVELS/model-packs/dota, else ./dota)")
     p.add_argument("--only", nargs="+", help="just the heroes or units whose id contains these")
+    p.add_argument("--fps", type=float, default=15, help="keys per second of the animation clips (default 15)")
     where(p)
     p.set_defaults(run=cmd_models)
 

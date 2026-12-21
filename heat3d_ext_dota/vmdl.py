@@ -73,6 +73,20 @@ def parse_kv3(text: str):
 
 
 @dataclass
+class Anim:
+    """One animation of a model: which activity the game plays it for, and when (`modifiers`: only with these)."""
+
+    name: str
+    activity: str = ""
+    modifiers: tuple[str, ...] = ()
+    weight: float = 1.0
+    loop: bool = False
+    hidden: bool = False
+    #: The weight list of an animation that moves only part of the body ("" for the whole).
+    part: str = ""
+
+
+@dataclass
 class ModelInfo:
     #: Render mesh name -> its decompiled mesh file (`.dmx`, path inside the game).
     files: dict[str, str] = field(default_factory=dict)
@@ -84,6 +98,16 @@ class ModelInfo:
     attachments: dict[str, tuple[str, list[float], list[float]]] = field(default_factory=dict)
     #: Render meshes only another choice of a body group shows (the game shows each group's first choice).
     hidden: set[str] = field(default_factory=set)
+    #: The model's animations with an activity.
+    anims: list[Anim] = field(default_factory=list)
+    #: Weight list name -> bone -> weight (a bone's holds for all below it until one has its own).
+    parts: dict[str, dict[str, float]] = field(default_factory=dict)
+
+    def play(self, activity: str) -> Anim | None:
+        """The animation the game plays for an activity with nothing special about it: without modifiers (those are
+        for an item, a buff, a skin...) or with the fewest, one shown before a hidden one, the likeliest first."""
+        got = [a for a in self.anims if a.activity == activity]
+        return min(got, key=lambda a: (len(a.modifiers), a.hidden, -a.weight), default=None)
 
 
 def _walk(node, out: list):
@@ -123,14 +147,21 @@ def model_info(text: str) -> ModelInfo:
     info.lods = [[m for m in lod if m not in info.hidden] for lod in info.lods]
     if not info.lods:
         info.lods = [[m for m in info.files if m not in info.hidden]]
-    idles = [n for n in nodes if n["_class"] == "AnimFile" and n.get("activity_name") == "ACT_DOTA_IDLE"
-             and not n.get("hidden") and n.get("name")]
-    # The plain idle: no activity modifier (those are idles with an item or a buff), the heaviest of those.
-    plain = [n for n in idles if not n.get("activity_modifiers") and "_alt" not in n["name"]] or idles
-    if plain:
-        info.idle = max(plain, key=lambda n: float(n.get("activity_weight", 1) or 1))["name"]
     for n in nodes:
-        if n["_class"] == "Attachment" and n.get("name"):
+        if n["_class"] == "AnimFile" and n.get("name") and n.get("activity_name") and not n.get("delta"):
+            mods = [str(c.get("activity_name") or "?") for c in n.get("children", [])
+                    if isinstance(c, dict) and c.get("_class") == "ActivityModifier"]
+            info.anims.append(Anim(n["name"], n["activity_name"], tuple(mods), float(n.get("activity_weight", 1) or 1),
+                                   bool(n.get("looping")), bool(n.get("hidden")), n.get("weight_list_name") or ""))
+        elif n["_class"] == "WeightList" and n.get("name"):
+            info.parts[n["name"]] = {str(w["bone"]): float(w.get("weight", 0) or 0) for w in n.get("weights", [])
+                                     if isinstance(w, dict) and w.get("bone")}
+        elif n["_class"] == "Attachment" and n.get("name"):
             info.attachments[n["name"]] = (n.get("parent_bone", ""), list(n.get("relative_origin", [0, 0, 0])),
                                            list(n.get("relative_angles", [0, 0, 0])))
+    # The plain idle: no activity modifier (those are idles with an item or a buff), the heaviest of those.
+    idles = [a for a in info.anims if a.activity == "ACT_DOTA_IDLE" and not a.hidden]
+    plain = [a for a in idles if not a.modifiers and "_alt" not in a.name] or idles
+    if plain:
+        info.idle = max(plain, key=lambda a: a.weight).name
     return info

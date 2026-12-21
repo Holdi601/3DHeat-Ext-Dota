@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.13.0
+
+Who is it, and what is it doing: the model pack holds what 3DHeat needs to move a hero as the game does.
+
+- `models`: every hero and unit has its skeleton in its `.glb` (joints with the game's bone names, up to four joints a
+  vertex, on every level of detail) and its animations in `<unit>.clips.glb`: `idle`, `run`, `attack`, `stun`, `death`,
+  `cast:<ability>` and `channel:<ability>`, as the hero's scripts name them (`AbilityCastAnimation`,
+  `AbilityChannelAnimation`). The index says how long each lasts, whether it loops, when the blow or the spell goes off
+  (`eventAt`, the game's attack and cast point), how fast a run travels (`speed`) and which move only part of the body
+  (`layer`). An ability without an animation in the game has no clip. `--fps` sets the keys per second (15).
+- `models`: each ability's icon (`icons` in the index) and a portrait of each unit, drawn here from its own model.
+- `models`: a hero's weapon is a part of its own (the last `hull.<n>`, `piece: weapon`). Tiny stands without the tree
+  he only gets from an ability.
+- `models`: an item's own bones (a cape's, a quiver's) hang on the hero in his idle pose; they stayed where they are in
+  the bind pose. The idle is never one that needs an injury or an item.
+- `models`: the index says how a unit's death ends (`end`: `lies`, `stands`, `sinks` or `falls`, with `endAway`, how far
+  the body then is from the unit), so a viewer can lay the body down where the game breaks it up or lets it vanish.
+- `models`: glowing marks a hero's material adds over its colour (`F_DETAIL`) are in the colour texture.
+- `models`: a skeleton without a neck bone gets a `neck` in its `rig`, between the shoulders.
+- `models`: units with a material that found no texture, and units in nearly one colour, are named at the end.
+
 ## 0.12.0
 
 - Each `ability` row says where the ability was aimed and at whom: `toX`, `toY`, `toZ`, `target`, and `orderTime`, when the player

@@ -197,7 +197,9 @@ so `python -m heat3d_watch dota-map -o dota.glb` does the same.
 with three levels of detail taken from the model itself: `lod0` the model's finest level whole, `lod1` its own
 next level, `lod2` its next level with at least 600 triangles. Only a level the model lacks is simplified from the
 one before (lane creeps, neutrals and buildings have one level). Items sit on the hero's bones as in the game; a
-part over 65,000 vertices is split. The pack stays on your machine.
+part over 65,000 vertices is split. Each unit also has its joints, its animations (idle, run, attack, stunned, death
+and every ability's cast and channel, with the moment it goes off), its abilities' icons and a portrait, so the viewer
+shows who it is and what it does. The pack stays on your machine.
 [Catalogue and models](https://holdi601.github.io/3DHeat-Ext-Dota/catalog-models.html).
 
 ### Replays

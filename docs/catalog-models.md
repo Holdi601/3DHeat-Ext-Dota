@@ -38,6 +38,29 @@ each joint comes from. The viewer bends the figure at these joints. A
 skeleton that is not a person's (beasts, riders on mounts, heroes without
 legs) gets none.
 
+Since 0.13.0 a figure can move as in the game:
+
+- **Joints.** The `.glb`'s `skin` lists the unit's joints with the game's own
+  bone names, parents first. The positions are the idle pose's; the skin's
+  extra `bindToIdle` (one matrix per joint, column by column, in the figure
+  frame) says how it came from the bind pose its `inverseBindMatrices` belong
+  to. All three levels and the weapon (the last `hull.<n>` part, `piece:
+  weapon`) share the joints.
+- **Clips.** `<unit>.clips.glb` holds one animation per name: `idle`, `run`,
+  `attack`, `stun`, `death`, `cast:<ability>`, `channel:<ability>` - only those
+  the game has. Its joints are matched by name. `clips` in the unit's entry
+  gives each one's `seconds`, `loop`, `eventAt` (seconds until the blow lands
+  or the spell goes off, from the hero's scripts), `speed` (m/s the run was made
+  for; it is played on the spot) and `layer` (it moves only the joints it has
+  keys for, the others go on with what they do). `death` also says how the body
+  ends: `end` is `lies`, `stands` (upright: the game breaks the model up there),
+  `sinks` (into the ground) or `falls` (a flying unit, which the game drops from
+  its own height), and `endAway` how far from the unit (m). `--fps` sets how many keys a
+  second are kept (15).
+- **Icons and portraits.** `icons` in the index leads from an ability's name,
+  as the replay's `ability` rows have it, to its picture; `portrait` in a
+  unit's entry is its head and shoulders, drawn from the model itself.
+
 Since 0.8.0 every model is in its materials: each part is one glTF primitive
 per material, with the material's base colour texture (its `g_tColor` times
 its tint, at most 1024 px, JPEG - PNG where alpha is cut out - the same image
@@ -47,7 +70,7 @@ nearest triangle of the model. Since 0.9.0 the finest level also has the
 material's normal map and metal/roughness map (at most 512 px; see
 [the level's surface maps](level.md#in-the-games-textures-since-080) for how
 they are read); the coarser levels carry the roughness and metal as constants
-(`roughnessFactor`, `metallicFactor`). The pack format is 4.
+(`roughnessFactor`, `metallicFactor`). The pack format is 5.
 
 Each `.glb` holds three levels of detail, taken from the model itself:
 

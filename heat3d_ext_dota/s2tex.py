@@ -252,14 +252,15 @@ class Images:
         return self._by_hash[key]
 
     def make(self, vtex: str | None, tint=(1.0, 1.0, 1.0), mask: str | None = None, alpha: bool = False,
-             cutoff: float = 0.5) -> tuple[int | None, tuple[float, float, float] | None]:
+             cutoff: float = 0.5, glow: tuple | None = None) -> tuple[int | None, tuple[float, float, float] | None]:
         """
         The image of `vtex` times `tint` (through the tint mask's red channel
         where given): (image index, average sRGB colour of what is drawn), or
-        (None, None) when the texture is missing.
+        (None, None) when the texture is missing. `glow` (detail_glow): marks
+        the material adds over its colour.
         """
         tint = tuple(round(float(t), 4) for t in tint[:3])
-        key = (str(vtex).lower(), tint, str(mask).lower() if mask else None, alpha, round(cutoff, 3))
+        key = (str(vtex).lower(), tint, str(mask).lower() if mask else None, alpha, round(cutoff, 3), glow)
         if key in self._made:
             return self._made[key]
         rgba = self.texture(vtex)
@@ -279,6 +280,10 @@ class Images:
                 img[..., :3] *= 1.0 + w * (t - 1.0)
             else:
                 img[..., :3] *= t
+        if glow is not None:
+            add = self._glow(glow, img.shape[:2])
+            if add is not None:
+                img[..., :3] += add
         out = np.clip(img + 0.5, 0, 255).astype(np.uint8)
         seen = out[..., 3] >= cutoff * 255 if alpha else np.ones(out.shape[:2], bool)
         if not seen.any():
@@ -287,6 +292,20 @@ class Images:
         index = self.add(out, alpha)
         self._made[key] = (index, avg)
         return index, avg
+
+    def _glow(self, glow: tuple, shape: tuple[int, int]) -> np.ndarray | None:
+        """What `detail_glow` adds to a colour image of `shape`: the detail texture, tiled, where its mask is."""
+        from PIL import Image
+
+        detail, mask, strength, scale, tint = glow
+        d, m = self.texture(detail), self.texture(mask)
+        if d is None or m is None:
+            return None
+        h, w = shape
+        m = np.asarray(Image.fromarray(m[..., 0]).resize((w, h), Image.Resampling.BILINEAR), np.float32) / 255.0
+        y = ((np.arange(h) + 0.5) / h * scale[1] % 1.0 * d.shape[0]).astype(int)
+        x = ((np.arange(w) + 0.5) / w * scale[0] % 1.0 * d.shape[1]).astype(int)
+        return d[y][:, x, :3].astype(np.float32) * np.array(tint, np.float32) * strength * m[..., None]
 
     # --- surface maps -------------------------------------------------------------------------------------------
 
@@ -466,6 +485,23 @@ def surface_spec(shader: str, texs: dict, floats: dict, flags: dict, layer: int 
     return spec if set(spec) - {"scale", "rough_alpha"} else None
 
 
+#: `hero.vfx`'s F_DETAIL modes that add the detail texture's colour (the others darken or replace).
+DETAIL_ADDS = {2, 3}
+
+
+def detail_glow(shader: str, texs: dict, floats: dict, vecs: dict, flags: dict) -> tuple | None:
+    """The marks a hero's material adds over its colour: (detail texture, mask, strength, tiling, tint). The game may
+    make them pulse and drift; here they stand still at the strength the material names."""
+    if not shader.startswith("hero") or flags.get("F_DETAIL") not in DETAIL_ADDS or not flags.get("F_MASKS_1"):
+        return None
+    strength = float(floats.get("g_flDetailBlendFactor", 1.0))
+    if strength <= 0 or not texs.get("g_tDetail") or not texs.get("g_tMasks1"):
+        return None
+    scale = vecs.get("g_vDetailTexCoordScale") or [1, 1]
+    return (texs["g_tDetail"], texs["g_tMasks1"], strength, (float(scale[0]) or 1.0, float(scale[1]) or 1.0),
+            _vec(vecs, "g_vDetail1ColorTint"))
+
+
 def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look | None:
     """
     A glTF material of Source2Viewer's export as a Look; None for what is not
@@ -554,7 +590,8 @@ def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look
         # Translucent without alpha in its texture (a light cone, a haze card): nothing a texture can draw.
         if look.decal:
             return None
-    idx, avg = images.make(base, tint, mask, alpha=look.alpha == "MASK", cutoff=look.cutoff)
+    idx, avg = images.make(base, tint, mask, alpha=look.alpha == "MASK", cutoff=look.cutoff,
+                           glow=detail_glow(shader, texs, floats, vecs, flags))
     if avg is not None and min(avg) > 0.93 and mask and TINTED_FOLIAGE.search(name) and tint == (1.0, 1.0, 1.0):
         idx, avg = images.make(base, FOLIAGE_TINT, mask, alpha=look.alpha == "MASK", cutoff=look.cutoff)
     look.image = idx
@@ -580,7 +617,7 @@ def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look
 
 #: Textures a material names that Source2Viewer's glTF export may leave out (it writes what glTF has a slot for):
 #: read from the game's packages instead (`fetch`).
-FETCH_KEY = re.compile(r"^g_t(Masks[12]|Specular\d?|Normal\d?|Layer2NormalRoughness|TintMask|AmbientOcclusion)$")
+FETCH_KEY = re.compile(r"^g_t(Masks[12]|Detail|Specular\d?|Normal\d?|Layer2NormalRoughness|TintMask|AmbientOcclusion)$")
 _VTEX_INDEX: dict[str, dict[str, str]] = {}
 
 

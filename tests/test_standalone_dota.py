@@ -169,10 +169,10 @@ def test_status_lists_the_new_items(tmp_path, capsys):
     assert game["items"]["new"] == {"ability": ["axe_berserkers_call", "creep_slam"]}
 
 def test_maps_output_unchanged():
-    """Same folder and outputs; levels written before 0.9.0 (no normal or metal/roughness maps) are outdated, so the app
-    offers them again."""
+    """Same folder and outputs; what was written before 0.13.0 (models without joints, clips and icons) is outdated, so the
+    app offers it again."""
     g = S.SPEC.games[0]
-    assert (g.key, g.subdir, g.output_version) == ("dota", "dota", "0.9.0")
+    assert (g.key, g.subdir, g.output_version) == ("dota", "dota", "0.13.0")
     assert S.SPEC.has_maps() and S.SPEC.replays.extensions == (".dem",)
 
 
