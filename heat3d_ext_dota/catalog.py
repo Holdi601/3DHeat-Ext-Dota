@@ -44,6 +44,8 @@ ABILITY_NUMBERS = {
     "AbilityCastPoint": "castPoint", "AbilityChannelTime": "channelTime", "AbilityDuration": "duration",
     "AbilityCharges": "charges", "AbilityChargeRestoreTime": "chargeRestore",
 }
+#: Words of an ability value's name that say it is a distance the effect reaches around a point.
+RADIUS_WORDS = ("radius", "aoe")
 #: Abilities no player sees: the talents, the empty slots and the base templates.
 HIDDEN_ABILITY = ("special_bonus", "generic_hidden", "ability_base", "dota_base_ability", "dota_empty_ability")
 #: The files the catalogue reads, by archive path (`scripts/npc/heroes/` is a folder of them).
@@ -86,6 +88,31 @@ def _levels(text) -> float | int | list | None:
     return vals[0] if len(set(vals)) == 1 else vals
 
 
+def ability_radii(values: dict) -> dict:
+    """The radii an ability's own values name, by the game's name for them, per level.
+
+    `radius` is only said where it is plain which one is meant: the value is called just that, or it is the only
+    one. With several (an inner and an outer one, a vision radius ...) they are all listed in `radii`, and no
+    `radius` is given: a reader shows the place then, not a guessed circle.
+    """
+    found = {}
+    for key, raw in values.items():
+        if not any(w in key.lower().split("_") for w in RADIUS_WORDS):
+            continue
+        v = _levels(raw)
+        if v is not None and all(x > 0 for x in (v if isinstance(v, list) else [v])):
+            found[key] = v
+    if not found:
+        return {}
+    plain = next((k for k in found if k.lower() in RADIUS_WORDS), None)
+    if plain is None and len(found) == 1:
+        plain = next(iter(found))
+    out: dict = {"radii": found} if len(found) > 1 else {}
+    if plain is not None:
+        out["radius"] = found[plain]
+    return out
+
+
 def ability_ids(text: str) -> dict[str, int]:
     """`npc_ability_ids.txt`: every ability's number, by name."""
     out: dict[str, int] = {}
@@ -111,12 +138,17 @@ def _ability(aid: str, entry: dict, names: dict[str, str], ids: dict[str, int], 
         v = _levels(entry.get(key, values.get(key)))
         if v is not None:
             numbers[name] = v
+    radii = ability_radii(values)
+    if "radius" in radii:
+        numbers["radius"] = radii["radius"]
     if aid in ids:
         numbers["id"] = ids[aid]
     name = names.get(f"dota_tooltip_ability_{aid}".lower(), "") or aid.replace("_", " ").title()
     e = {"id": aid, "key": name, "kind": "ability", "name": name,
          "class": "ultimate" if entry.get("AbilityType") == "ABILITY_TYPE_ULTIMATE" else "basic",
          "group": of, "nation": "", "aliases": [aid], "owner": owner, "model": "", "numbers": numbers}
+    if "radii" in radii:
+        e["radii"] = radii["radii"]
     behaviour = [b.strip().removeprefix("DOTA_ABILITY_BEHAVIOR_").lower()
                  for b in str(entry.get("AbilityBehavior", "")).split("|") if b.strip()]
     if behaviour:

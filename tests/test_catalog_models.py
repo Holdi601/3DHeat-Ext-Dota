@@ -83,6 +83,16 @@ def test_catalog_abilities():
     assert slam["numbers"] == {"castRange": 300, "id": 9}
 
 
+def test_ability_radii():
+    """A radius is said only where the values leave no doubt which one it is."""
+    r = catalog.ability_radii
+    assert r({"radius": {"value": "200 250 300"}, "damage": "50"}) == {"radius": [200, 250, 300]}
+    assert r({"pulse_radius": "400"}) == {"radius": 400}
+    assert r({"radius": "300", "vision_radius": "800"}) == {"radii": {"radius": 300, "vision_radius": 800}, "radius": 300}
+    assert r({"inner_radius": "100", "outer_radius": "500"}) == {"radii": {"inner_radius": 100, "outer_radius": 500}}
+    assert r({"damage": "50", "radius": "0"}) == {}
+
+
 def test_some_models_keep_the_pack(tmp_path):
     """`models --only` adds to a pack's index; the models already in it stay listed."""
     modelpack.write_index(tmp_path, "dota", "1", "t", {"axe": {"file": "axe.glb"}})
