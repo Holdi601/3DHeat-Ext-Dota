@@ -200,7 +200,7 @@ options:
 
 ### `<match>.parquet`
 
-`time`, `tick`, `event`, `slot`, `player`, `hero`, `team`, `life`, `x`, `y`, `z`, `health`, `maxHealth`, `level`, `other`, `value`, `text`, `dirX`, `dirY`, `dirZ`, `mana`, `maxMana`, `xp`, `strength`, `agility`, `intellect`, `armor`, `magicResist`, `moveSpeed`, `damageMin`, `damageMax`, `attackRange`, `healthRegen`, `manaRegen`, `moving`, `abilityPoints`, `recentDamage`, `items`, `cursorX`, `cursorY`, `mapSide`, `mapSideFrom`.
+`time`, `tick`, `event`, `slot`, `player`, `hero`, `team`, `life`, `x`, `y`, `z`, `health`, `maxHealth`, `level`, `other`, `value`, `text`, `dirX`, `dirY`, `dirZ`, `mana`, `maxMana`, `xp`, `strength`, `agility`, `intellect`, `armor`, `magicResist`, `moveSpeed`, `damageMin`, `damageMax`, `attackRange`, `healthRegen`, `manaRegen`, `moving`, `abilityPoints`, `recentDamage`, `items`, `cursorX`, `cursorY`, `toX`, `toY`, `toZ`, `orderTime`, `target`, `toFrom`, `targetFrom`, `mapSide`, `mapSideFrom`.
 
 Footer `heat3d` hints: kind `dota2-replay`, axes {'up': 'z', 'flipX': False, 'flipY': True, 'flipZ': False, 'scale': 1}.
 

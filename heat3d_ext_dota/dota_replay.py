@@ -139,6 +139,8 @@ class Event:
     #: A number and a text the event has: damage, gold, an ability's level; the ability, item or chat line.
     value: float | None = None
     text: str = ""
+    #: An ability's: where and at whom it was aimed (`casts.pair`), by column name.
+    aim: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -163,6 +165,8 @@ class Replay:
     completeness: dict[str, Any] = field(default_factory=dict)
     #: The scoreboard read from the stream against the game's own end-of-match record.
     cross_check: dict[str, Any] = field(default_factory=dict)
+    #: How many casts found their order (`casts.pair`); None until they were looked at.
+    casts: dict[str, int] | None = None
 
 
 def world(cell: float, offset: float) -> float:
@@ -905,6 +909,10 @@ def place(replay: Replay) -> None:
     """
     import bisect
 
+    from . import casts
+
+    if replay.casts is None:
+        replay.casts = casts.pair(replay.events)
     by_slot: dict[int, list[Sample]] = {}
     for s in replay.samples:
         by_slot.setdefault(s.slot, []).append(s)
@@ -919,10 +927,17 @@ def place(replay: Replay) -> None:
             e.x, e.y, e.z = s.x, s.y, s.z
         elif e.z is None:
             e.z = s.z
+        # The order says no height: the caster's, as for every point named on the map.
+        if "toX" in e.aim:
+            e.aim["toZ"] = e.z
 
 
 #: The map side columns after the rest (`mapside`): Radiant 1, Dire 2, as the team states it.
 MAP_SIDE_COLUMNS = ("mapSide", "mapSideFrom")
+
+#: Where an ability was aimed (`casts`): `toFrom` and `targetFrom` say "recorded" or "paired".
+AIM_NUMBERS = ("toX", "toY", "toZ", "orderTime")
+AIM_WORDS = ("target", "toFrom", "targetFrom")
 
 #: How the viewer should read the table (the `heat3d` key in the Parquet footer).
 HINTS = {
@@ -946,7 +961,7 @@ HINTS = {
         "dirY": "dirY",
         "dirZ": "dirZ",
         "extra": ["event", "hero", "other", "health", "level", "match", "value", "text", "mana", "items",
-                  *MAP_SIDE_COLUMNS],
+                  *AIM_NUMBERS, *AIM_WORDS, *MAP_SIDE_COLUMNS],
     },
 }
 
@@ -954,7 +969,7 @@ HINTS = {
 STATE_COLUMNS = (*HERO_FIELDS.values(), "items", "cursorX", "cursorY")
 
 COLUMNS = ("time", "tick", "event", "slot", "player", "hero", "team", "life", "x", "y", "z", "health", "maxHealth",
-           "level", "other", "value", "text", "dirX", "dirY", "dirZ", *STATE_COLUMNS)
+           "level", "other", "value", "text", "dirX", "dirY", "dirZ", *STATE_COLUMNS, *AIM_NUMBERS, *AIM_WORDS)
 
 
 def table(replay: Replay) -> Any:
@@ -979,7 +994,7 @@ def table(replay: Replay) -> Any:
 
     def add(tick: int, t: float, event: str, slot: int, x: float, y: float, z: float,
             hp: int | None, mhp: int | None, lvl: int | None, other: str, life: int, value: float | None = None,
-            text: str = "", state: dict[str, Any] | None = None) -> None:
+            text: str = "", state: dict[str, Any] | None = None, aim: dict[str, Any] | None = None) -> None:
         p = by_slot.get(slot, {})
         state = state or {}
         yaw = state.get("yaw")
@@ -992,6 +1007,10 @@ def table(replay: Replay) -> Any:
         for k in STATE_COLUMNS:
             v = state.get(k)
             rows[k].append(("" if v is None else str(v)) if k == "items" else (None if v is None else float(v)))
+        for k in AIM_NUMBERS:
+            rows[k].append((aim or {}).get(k))
+        for k in AIM_WORDS:
+            rows[k].append((aim or {}).get(k, ""))
 
     for s in replay.samples:
         life = 1 + bisect.bisect_left(deaths.get(s.slot, []), s.tick)
@@ -1002,7 +1021,7 @@ def table(replay: Replay) -> Any:
         # A death ends the life it happened in; anything else belongs to the life it happened in.
         life = 1 + bisect.bisect_left(deaths.get(e.slot, []), e.tick)
         add(e.tick, e.time, e.event, e.slot, e.x, e.y, 0.0 if e.z is None else e.z, None, None, None, e.other, life,
-            e.value, e.text)
+            e.value, e.text, aim=e.aim)
 
     n = len(rows["time"])
     order = np.lexsort((np.array(rows["slot"], dtype=np.int64),
@@ -1045,6 +1064,8 @@ def table(replay: Replay) -> Any:
         "dirY": floats("dirY", pa.float32()),
         "dirZ": floats("dirZ", pa.float32()),
         **{k: (text(k) if k == "items" else floats(k, pa.float32())) for k in STATE_COLUMNS},
+        **{k: floats(k, pa.float64() if k == "orderTime" else pa.float32()) for k in AIM_NUMBERS},
+        **{k: text(k) for k in AIM_WORDS},
     }
     from . import mapside
 
@@ -1125,6 +1146,8 @@ def summary(replay: Replay) -> dict[str, Any]:
         "wards": [{**at(e), "type": e.other} for e in replay.events if e.event.endswith("_ward")],
         "samples": {"hz": replay.hz, "rows": len(replay.samples), "seconds": round(span, 1)},
         "units": {"hz": 1.0, "rows": len(replay.units), "count": len({u[2] for u in replay.units})},
+        # Of the abilities used: how many found the order they came from, and a point on the ground with it.
+        "casts": replay.casts,
         "events": dict(sorted(_count(e.event for e in replay.events).items())),
         # Everything else the parser extracted, as it has it (see `_more`); the combat log in a table of its own.
         "gem": replay.more,

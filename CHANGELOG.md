@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+- Each `ability` row says where the ability was aimed and at whom: `toX`, `toY`, `toZ`, `target`, and `orderTime`, when the player
+  ordered it. `toFrom` and `targetFrom` say how that is known: `recorded` (the combat log says it) or `paired` (it stands in the
+  player's order, and which order belongs to the cast is worked out). A cast without a fitting order leaves them empty.
+- The summary counts them: `casts` with `casts`, `paired` and `points`.
+- The catalogue lists an ability's `radius` per level where its values leave no doubt which one it is; with several radii all are in `radii`.
+
 ## 0.11.0
 
 - Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
