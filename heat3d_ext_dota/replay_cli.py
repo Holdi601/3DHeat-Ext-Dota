@@ -84,6 +84,7 @@ def cmd_units(args) -> int:
 
 def cmd_convert(args) -> int:
     from . import dota_replay as d
+    from .match_name import settle, stem_of
 
     files, folders = replays_in(args.replay, args.game)
     if not files:
@@ -93,7 +94,9 @@ def cmd_convert(args) -> int:
     failed = unread = done = 0
     for path in files:
         try:
-            data, doc = d.convert(path, args.out, args.hz, game=args.game, units_list=args.units)
+            data, _doc = d.convert(path, args.out, args.hz, game=args.game, units_list=args.units)
+            data = settle(data, args.out, "dota2")[0]
+            doc = data.with_name(stem_of(data.name) + ".match.json")
         except d.Missing as e:
             say(str(e))
             return 2

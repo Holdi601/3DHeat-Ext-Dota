@@ -17,7 +17,7 @@ where a hero spent the game, where the fights were, where the wards went.
 
 **Example:** `heat3d-dota-maps level -o levels/dota.glb` -> `levels/dota.glb`,
 in the units and axes of the Dota tables: no placing or scaling in the viewer.
-`heat3d-dota-replay convert 7123456789.dem -o tables` -> `tables/7123456789.parquet`,
+`heat3d-dota-replay convert 7123456789.dem -o tables` -> `tables/Dota/Dota_All-Draft_Ranked_2026-11-20-7123456789.parquet`,
 the table to open in the viewer, with the match and the side tables beside it.
 
 **One program since 0.5.0:** the map and the replays are one program, `heat3d-dota`. Before, they
@@ -108,8 +108,8 @@ level stays on your machine.
 pip also installs gem-dota, the replay parser the tool reads replays with. To get a replay: in Dota 2,
 open a match's details and click **Download replay**; it lands in Dota's replays folder
 (`...\dota 2 beta\game\dota\replays`), where the tool finds it by itself. `heat3d-dota-replay list` prints
-that folder and a line per replay; `convert` writes, per replay named by its match id,
-`tables\<match>.parquet` (the table to open), `tables\<match>.match.json` and the side tables
+that folder and a line per replay; `convert` writes, per replay,
+`tables\Dota\<match>.parquet` (the table to open), `tables\Dota\<match>.match.json` and the side tables
 ([Converting](convert.md)). A long match takes a minute or two and about a gigabyte of memory.
 In the viewer: **Source -> Files...**, pick the file (or drop it on the Source panel) and click
 **Load file** ([Converting](convert.md#loading-it-in-the-viewer)); the **Dota 2 map** button puts the

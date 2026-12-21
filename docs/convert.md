@@ -24,9 +24,14 @@ Code: [`heat3d_ext_dota/dota_replay.py`](https://github.com/Holdi601/3DHeat-Ext-
 For each replay it prints the two main files it wrote:
 
 ```text
-tables\7123456789.parquet
-tables\7123456789.match.json
+tables\Dota\Dota_All-Draft_Ranked_2026-11-20-7123456789.parquet
+tables\Dota\Dota_All-Draft_Ranked_2026-11-20-7123456789.match.json
 ```
+
+Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
+`Dota/Dota_All-Draft_Ranked_2026-11-20-8447807379.parquet`. Sorted by name, the matches that belong together
+stand together, so a group is picked and loaded in one go. `_` stands only between the fields; what a file does not say is
+`unknown-mode` or `unknown-type`, never a guess; event and teams are there only when the file names them.
 
 A long match takes a minute or two and about a gigabyte of memory while it is
 read.

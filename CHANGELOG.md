@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.11.0
+
+- Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
+  `Dota/Dota_All-Draft_Ranked_2026-11-20-8447807379.parquet`. Sorted by name, the matches that belong together
+  stand together, so a group is picked and loaded in one go. `_` stands only between the fields; what a file does not say is
+  `unknown-mode` or `unknown-type`, never a guess; event and teams are there only when the file names them.
+- Matches converted by 0.10.0 stay up to date in the 3DHeat Library: they hold the same, only their names are older.
+
 ## 0.10.0
 
 - `models`: each hero and unit with a person's skeleton gets a `rig` in `model-pack.json`: the joint centres (pelvis,

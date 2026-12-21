@@ -10,7 +10,7 @@ happened, and the whole match.
 game's own map in 3D: where a hero spent the game, where fights happened, where wards went.
 
 **Example:** `heat3d-dota-maps level -o levels/dota.glb` -> `levels/dota.glb`;
-`heat3d-dota-replay convert 7123456789.dem -o tables` -> `tables/7123456789.parquet` (the table to open in the
+`heat3d-dota-replay convert 7123456789.dem -o tables` -> `tables/Dota/Dota_All-Draft_Ranked_2026-11-20-7123456789.parquet` (the table to open in the
 viewer), `tables/7123456789.match.json` (the match) and the side tables.
 
 Since 0.5.0 the map and the replays are one program, `heat3d-dota` (before: `heat3d-dota-maps` here and
@@ -91,8 +91,8 @@ heat3d-dota-replay convert -o tables
 heat3d-dota-replay convert 7123456789.dem -o tables
 ```
 
-The output lands in the `-o` folder, per replay named by its match id: `tables\<match>.parquet` (the table to
-open), `tables\<match>.match.json` (the match, players, draft, chat) and side tables (`.units`, `.combatlog`,
+The output lands in the `-o` folder, per replay: `tables\Dota\<match>.parquet` (the table to
+open), `tables\Dota\<match>.match.json` (the match, players, draft, chat) and side tables (`.units`, `.combatlog`,
 `.packets`, `.entities`, `.strings.parquet`). A long match takes a minute or two and about a gigabyte of
 memory. In the viewer, **Source -> Files...**, pick `<match>.parquet` (or drop it on the Source panel) and
 click **Load file**; the **Dota 2 map** button loads the level under it.
@@ -202,7 +202,12 @@ part over 65,000 vertices is split. The pack stays on your machine.
 
 ### Replays
 
-Per replay, named by its match id: `<match>.parquet`, every hero 7.5 times a
+Every match is named by what it is: `<Map>/<Map>_<Mode>_<Type>[_<Event>-<Year>][_<TeamA>-vs-<TeamB>]_[<date>-]<id>`, for example
+`Dota/Dota_All-Draft_Ranked_2026-11-20-8447807379.parquet`. Sorted by name, the matches that belong together
+stand together, so a group is picked and loaded in one go. `_` stands only between the fields; what a file does not say is
+`unknown-mode` or `unknown-type`, never a guess; event and teams are there only when the file names them.
+
+Per replay: `<match>.parquet`, every hero 7.5 times a
 second (position, height, health, level, facing, mana, experience, items, the
 player's cursor) and every event where it happened - kills, deaths, towers,
 barracks, Roshan, Tormentors, wards, combat log entries about heroes, map

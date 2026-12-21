@@ -37,12 +37,16 @@ def test_convert_reads_each_replay_into_the_folder(tmp_path, monkeypatch, capsys
 
     def convert(path, out, hz, game=None, units_list=None):
         done.append((Path(path).name, Path(out), hz, units_list))
+        Path(out).mkdir(exist_ok=True)
+        (Path(out) / f"{Path(path).stem}.parquet").write_bytes(b"x")
+        (Path(out) / f"{Path(path).stem}.match.json").write_text('{"map": "dota", "gameMode": 2, "league": {"id": 7}}', encoding="utf-8")
         return Path(out) / f"{Path(path).stem}.parquet", Path(out) / f"{Path(path).stem}.match.json"
 
     monkeypatch.setattr(d, "convert", convert)
     assert cli.main(["convert", str(folder), "-o", str(tmp_path / "out"), "--units", "u.json"]) == 0
     assert done == [("1.dem", tmp_path / "out", 7.5, "u.json"), ("2.dem", tmp_path / "out", 7.5, "u.json")]
-    assert "2.match.json" in capsys.readouterr().out
+    assert "Dota_Captains-Mode_Pro_2.match.json" in capsys.readouterr().out
+    assert (tmp_path / "out" / "Dota" / "Dota_Captains-Mode_Pro_1.parquet").is_file()
 
 
 def test_exit_status_says_what_went_wrong(tmp_path, monkeypatch, capsys):
