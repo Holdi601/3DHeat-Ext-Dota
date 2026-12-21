@@ -54,9 +54,8 @@ def parse_kv3(text: str):
             return out
         if kind == "s":
             return tok
-        if tok.endswith(":") and at < len(toks) and toks[at][0] == "s":  # resource:"..." and other flagged values
-            at += 1
-            return toks[at - 1][1]
+        if tok.endswith(":") and at < len(toks) and (toks[at][0] == "s" or toks[at] in (("p", "{"), ("p", "["))):
+            return value()  # resource:"...", subclass:{...} and other flagged values
         if tok in ("true", "false"):
             return tok == "true"
         if tok == "null":

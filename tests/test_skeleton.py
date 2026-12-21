@@ -290,3 +290,8 @@ def test_the_colours_of_a_picture():
     assert portrait.spread(flat) == 0
     flat[:2, :, :3] = (200, 20, 20)
     assert portrait.spread(flat) > portrait.ONE_COLOUR
+
+
+def test_a_flagged_object_is_read_whole():
+    got = vmdl.parse_kv3('{ a = subclass: { b = 1 c = resource:"x" } d = [ subclass:{ e = 2 } ] f = "end" }')
+    assert got == {"a": {"b": 1, "c": "x"}, "d": [{"e": 2}], "f": "end"}
