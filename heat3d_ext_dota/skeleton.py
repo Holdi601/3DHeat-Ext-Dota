@@ -532,13 +532,23 @@ def at_end(sk: Skeleton, clip: Clip) -> np.ndarray:
 
 #: A body whose top ends above this part of its standing height has not lain down.
 ENDS_FLAT = 0.75
+#: ... unless it has tipped over by this much (degrees): an insect on its back is as tall as on its feet.
+TIPPED = 60.0
+
+
+def tipped(before: np.ndarray, after: np.ndarray) -> float:
+    """How far the same points have tipped over (degrees between their upright before and after)."""
+    a, b = before - before.mean(0), after - after.mean(0)
+    u, _s, vt = np.linalg.svd(a.T @ b)
+    turn = vt.T @ np.diag([1.0, 1.0, np.sign(np.linalg.det(vt.T @ u.T)) or 1.0]) @ u.T
+    return float(np.degrees(np.arccos(np.clip(turn[1, 1], -1, 1))))
 
 
 def ending(sk: Skeleton, skin: "Skin", clip: Clip) -> tuple[str, float]:
     """
     How a death leaves the body, and how far its middle then is from the unit (m):
 
-    - `lies`: on the ground, its top at most ENDS_FLAT of the height it stood at;
+    - `lies`: on the ground, its top at most ENDS_FLAT of the height it stood at, or tipped over;
     - `stands`: on the ground but upright (the game breaks the model up or fades it: there is no lying pose);
     - `sinks`: its middle is under the ground (the game lets it vanish);
     - `falls`: a unit that flies ends off the ground, or under it, for the game drops it from its own flying height:
@@ -558,7 +568,8 @@ def ending(sk: Skeleton, skin: "Skin", clip: Clip) -> tuple[str, float]:
         return ("falls" if flies else "sinks"), away
     if low > 0.25 * tall:
         return "falls", away
-    return ("lies" if high <= ENDS_FLAT * max(high0, tall) else "stands"), away
+    down = high <= ENDS_FLAT * max(high0, tall) or tipped(idle, end) >= TIPPED
+    return ("lies" if down else "stands"), away
 
 
 def _moves(v: np.ndarray, rest: np.ndarray, tol: float, quat: bool) -> np.ndarray | None:

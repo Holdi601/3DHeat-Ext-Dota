@@ -307,3 +307,11 @@ def test_a_part_hidden_by_a_scale_of_nothing_can_still_be_undone():
     (p, _t), = models.posed(doc, blob, idle="idle")[0]
     arm = p[[k for k, (_, b) in enumerate(VERTS) if b == "arm_R"]]
     assert 0 < np.ptp(arm, axis=0).max() < 0.02
+
+
+def test_how_far_a_body_has_tipped_over():
+    box = np.array([(x, y, z) for x in (0, 1) for y in (0, 1.5) for z in (0, 2)], float)
+    assert np.isclose(skeleton.tipped(box, box + [3, 0, 1]), 0, atol=1e-3)
+    assert np.isclose(skeleton.tipped(box, box * [1, -1, -1]), 180, atol=1e-3)  # on its back, as tall as before
+    round_up = box[:, [2, 1, 0]] * [1, 1, -1]
+    assert np.isclose(skeleton.tipped(box, round_up), 0, atol=1e-3)  # only turned on the spot
