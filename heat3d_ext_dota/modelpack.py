@@ -345,7 +345,7 @@ KEEP = ("scale",)
 
 
 def write_index(folder: Path, game: str, game_build: str, source: str, units: dict[str, dict],
-                icons: dict[str, str] | None = None) -> Path:
+                icons: dict[str, str] | None = None, icon_kinds: dict[str, str] | None = None) -> Path:
     out = folder / "model-pack.json"
     for e in units.values():
         e.setdefault("gameBuild", game_build)
@@ -359,8 +359,11 @@ def write_index(folder: Path, game: str, game_build: str, source: str, units: di
     if isinstance(old, dict):
         doc.update({k: old[k] for k in KEEP if k in old})
         icons = {**(old.get("icons") or {}), **(icons or {})}
+        icon_kinds = {**(old.get("iconKinds") or {}), **(icon_kinds or {})}
     if icons:
         doc["icons"] = dict(sorted(icons.items()))
+    if icon_kinds:
+        doc["iconKinds"] = dict(sorted(icon_kinds.items()))
     tmp = out.with_suffix(".json.part")
     tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
     tmp.replace(out)

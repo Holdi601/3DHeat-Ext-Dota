@@ -562,6 +562,9 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
             bare = [] if painter is None else sorted({k.name for k in painter.looks if k.image is None and k.kind != "glass"})
             if bare or painter is None:
                 flat.append(f"{w['id']} ({', '.join(bare) or 'all'})")
+            rim = max((k.rim for k in (painter.looks if painter is not None else []) if k.rim), default=None)
+            if rim is not None and rim[0] >= 0.01:
+                units[w["id"]]["look"] = {"rim": {"strength": round(rim[0], 3), "colour": list(rim[1])}}
             r = rig_entry(rig, w["scale"])
             if r is not None:
                 units[w["id"]]["rig"] = r
@@ -582,19 +585,24 @@ def write_pack(folder: Path, tool: Path, out_dir: Path, *, source: str, only: li
                 failed.append(w["id"])
 
         def pictures(names: list[str]) -> dict[str, Path]:
+            def where(n: str) -> str:
+                return f"{scripts.ITEM_ICONS if n.startswith('items/') else scripts.ICONS}{n}_png"
+
             for k in range(0, len(names), 100):
                 _run([str(tool), "-i", str(pak), "-d", "-f",
-                      ",".join(f"{scripts.ICONS}{n}_png.vtex_c" for n in names[k:k + 100]), "-o", str(tmp / "i")])
-            return {n: p for n in names if (p := tmp / "i" / f"{scripts.ICONS}{n}_png.png").is_file()}
+                      ",".join(f"{where(n)}.vtex_c" for n in names[k:k + 100]), "-o", str(tmp / "i")])
+            return {n: p for n in names if (p := tmp / "i" / f"{where(n)}.png").is_file()}
 
         if flat:
             say(f"materials without a texture (drawn in one colour): {'; '.join(flat)}")
         if plain:
             say(f"nearly one colour, worth a look: {', '.join(plain)}")
-        icons = scripts.write_icons(out_dir, wanted, pictures)
+        every = scripts.every_ability(files)
+        icons = scripts.write_icons(out_dir, wanted, pictures, every)
+        kinds = scripts.icon_kinds(wanted, every)
     if units:
         # Some models asked for (`--only`): the pack's other models stay in its index.
         if only:
             units = {**modelpack.read_units(out_dir), **units}
-        modelpack.write_index(out_dir, GAME, build, source, units, icons)
+        modelpack.write_index(out_dir, GAME, build, source, units, icons, kinds)
     return {"units": units, "failed": failed}

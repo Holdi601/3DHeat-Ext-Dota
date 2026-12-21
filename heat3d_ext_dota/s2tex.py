@@ -160,6 +160,27 @@ class Look:
     opacity: float = 1.0
     #: Normal and metal/roughness maps or constants (None: none known).
     surface: Surface | None = None
+    #: Light along the outline the material adds (`rim_light`): (strength, sRGB colour); None for none.
+    rim: tuple[float, tuple[float, float, float]] | None = None
+
+
+#: A hero material's rim light (`g_flRimLightScale` times the share of its surface its rim mask lets through) that
+#: counts as full strength (1) in a pack's look hint; the strongest the game puts on a hero (Enigma's) is about this.
+RIM_FULL = 8.0
+
+
+def rim_light(shader: str, texs: dict, floats: dict, vecs: dict, images: "Images") -> tuple | None:
+    """How strongly and in which colour `hero.vfx` lights a model's outline: its rim scale times the mean of its rim
+    mask (the green of `g_tMasks2`; all of it where there is none), out of RIM_FULL."""
+    if not shader.startswith("hero"):
+        return None
+    scale = float(floats.get("g_flRimLightScale", 0.0) or 0.0)
+    if scale <= 0:
+        return None
+    mask = images.texture(texs.get("g_tMasks2")) if texs.get("g_tMasks2") else None
+    share = float(mask[..., 1].mean()) / 255.0 if mask is not None else 1.0
+    colour = tuple(round(c, 3) for c in _vec(vecs, "g_vRimLightColor"))
+    return min(1.0, scale * share / RIM_FULL), colour
 
 
 def _flags(vmat: dict) -> dict:
@@ -597,6 +618,7 @@ def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look
     look.image = idx
     look.color = avg if avg is not None else (tint if any(abs(t - 1) > 1e-3 for t in tint) else GREY)
     look.surface = images.surface(surface_spec(shader, texs, floats, flags))
+    look.rim = rim_light(shader, texs, floats, vecs, images)
     if base and idx is None and images.files:
         images.failed.append(f"{short}: no image for {base}")
     if look.image is None and look.alpha == "MASK":

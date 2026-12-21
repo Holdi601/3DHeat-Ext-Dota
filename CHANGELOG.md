@@ -21,6 +21,8 @@ Who is it, and what is it doing: the model pack holds what 3DHeat needs to move 
 - `models`: a skeleton without a neck bone gets a `neck` in its `rig`, between the shoulders.
 - `models`: a part the game hides by scaling its joint to nothing stays tiny instead, so its joints can be moved; a unit
   that fails is named and no longer ends the run.
+- `models`: icons for every ability and item the game has a picture for, a plain sign for the rest (also as `icons._sign`, for a cast no list names), and `iconKinds`
+  (`item`, `toggle`, `map`); a unit's `look.rim`, the light its material adds along its outline.
 - `models`: units with a material that found no texture, and units in nearly one colour, are named at the end.
 
 ## 0.12.0

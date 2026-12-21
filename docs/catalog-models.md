@@ -57,9 +57,15 @@ Since 0.13.0 a figure can move as in the game:
   `sinks` (into the ground) or `falls` (a flying unit, which the game drops from
   its own height), and `endAway` how far from the unit (m). `--fps` sets how many keys a
   second are kept (15).
-- **Icons and portraits.** `icons` in the index leads from an ability's name,
-  as the replay's `ability` rows have it, to its picture; `portrait` in a
+- **Icons and portraits.** `icons` in the index leads from an ability's or
+  item's name, as the replay's `ability` and `item` rows have it, to its
+  picture; one the game has no picture for leads to a plain sign
+  (`icons/_sign.webp`, also the entry `icons._sign`). `iconKinds` says which are `item`, `toggle` (switched on
+  and off) or `map` (no hero's own: a lamp, a portal); `portrait` in a
   unit's entry is its head and shoulders, drawn from the model itself.
+- **Look.** `look.rim` in a unit's entry: the light its material adds along
+  the outline, `strength` 0..1 and `colour` (sRGB), from the hero material's
+  rim scale and rim mask. Enigma's is 1; most heroes have little or none.
 
 Since 0.8.0 every model is in its materials: each part is one glTF primitive
 per material, with the material's base colour texture (its `g_tColor` times

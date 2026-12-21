@@ -315,3 +315,43 @@ def test_how_far_a_body_has_tipped_over():
     assert np.isclose(skeleton.tipped(box, box * [1, -1, -1]), 180, atol=1e-3)  # on its back, as tall as before
     round_up = box[:, [2, 1, 0]] * [1, 1, -1]
     assert np.isclose(skeleton.tipped(box, round_up), 0, atol=1e-3)  # only turned on the spot
+
+
+SCRIPTS = {
+    "scripts/npc/heroes/npc_dota_hero_x.txt": '"DOTAHeroes" { "npc_dota_hero_x" { "AbilityDefinitions" {'
+    ' "x_a" { "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_NO_TARGET" }'
+    ' "x_on" { "AbilityBehavior" "DOTA_ABILITY_BEHAVIOR_NO_TARGET | DOTA_ABILITY_BEHAVIOR_TOGGLE" } } } }',
+    "scripts/npc/npc_abilities.txt": '"DOTAAbilities" { "ability_lamp_use" { } "special_bonus_x" { } }',
+    "scripts/npc/items.txt": '"DOTAAbilities" { "item_blink" { "AbilityTextureName" "item_blink" } }',
+}
+
+
+def test_every_cast_has_a_sign(tmp_path):
+    from PIL import Image
+
+    Image.new("RGB", (8, 8), (200, 0, 0)).save(tmp_path / "src.png")
+    every = heroes.every_ability(SCRIPTS)
+    assert set(every) == {"x_a", "x_on", "ability_lamp_use", "item_blink"}  # hidden talents left out
+    assert every["item_blink"]["icon"] == "items/blink"
+    wanted = [{"abilities": {"x_a": {"icon": "x_a"}, "x_on": {"icon": "x_on"}}}]
+    assert heroes.icon_kinds(wanted, every) == {"x_on": "toggle", "ability_lamp_use": "map", "item_blink": "item"}
+    have = {"x_a", "items/blink"}
+    icons = heroes.write_icons(tmp_path / "pack", wanted, lambda names: {n: tmp_path / "src.png" for n in names if n in have}, every)
+    assert icons["ability_lamp_use"] == icons["x_on"] == heroes.SIGN  # no picture in the game: the plain sign
+    assert icons["item_blink"] != heroes.SIGN and (tmp_path / "pack" / heroes.SIGN).is_file()
+    assert icons["_sign"] == heroes.SIGN
+
+
+def test_the_outline_light_a_hero_material_adds(tmp_path):
+    from PIL import Image
+
+    m = np.zeros((4, 4, 3), np.uint8)
+    m[:2, :, 1] = 255  # half the surface lets the rim through
+    Image.fromarray(m).save(tmp_path / "m2.png")
+    images = s2tex.Images(tmp_path, 64)
+    strength, colour = s2tex.rim_light("hero.vfx", {"g_tMasks2": "m2.vtex"}, {"g_flRimLightScale": 8},
+                                       {"g_vRimLightColor": [0.7, 0.4, 1, 0]}, images)
+    assert np.isclose(strength, 0.5) and colour == (0.7, 0.4, 1.0)
+    assert s2tex.rim_light("hero.vfx", {}, {"g_flRimLightScale": 80}, {}, images)[0] == 1.0  # never above full
+    assert s2tex.rim_light("hero.vfx", {}, {}, {}, images) is None
+    assert s2tex.rim_light("csgo_complex.vfx", {}, {"g_flRimLightScale": 8}, {}, images) is None

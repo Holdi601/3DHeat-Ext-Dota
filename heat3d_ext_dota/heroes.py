@@ -72,21 +72,84 @@ def clip_plan(info: vmdl.ModelInfo, doing: dict[str, dict], attack_point: float 
 BARE_HANDED = {"npc_dota_hero_tiny"}
 #: Where the game keeps the abilities' icons.
 ICONS = "panorama/images/spellicons/"
+#: ... and the items' (an icon name `items/<name>` is looked for here).
+ITEM_ICONS = "panorama/images/"
 ICON_SIDE = 96
+#: What an ability or item without a picture in the game is shown with: a plain sign made here.
+SIGN = "icons/_sign.webp"
 
 
-def write_icons(folder, wanted: list[dict], fetch) -> dict[str, str]:
-    """Every ability's icon as `icons/<name>.webp` beside the pack; ability id -> file. `fetch(names)` gives the
-    decoded pictures (texture name -> path) of those the game has; an ability without one is left out."""
+def every_ability(files: dict[str, str]) -> dict[str, dict]:
+    """Every ability and item the scripts define (the heroes' own, the shared ones, the items), by id: its icon's
+    texture name and its kind - `item`, `toggle` (the game switches it on and off), else `ability`."""
+    from . import kv
+
+    out: dict[str, dict] = {}
+
+    def take(entries: dict, item: bool) -> None:
+        for aid, d in entries.items():
+            if not isinstance(d, dict) or aid in out or aid.startswith(HIDDEN):
+                continue
+            texture = str(d.get("AbilityTextureName") or aid).lower()
+            if item:
+                texture = "items/" + texture.removeprefix("item_").removeprefix("recipe_")
+            behaviour = str(d.get("AbilityBehavior", ""))
+            out[aid] = {"icon": texture,
+                        "kind": "item" if item else "toggle" if "DOTA_ABILITY_BEHAVIOR_TOGGLE" in behaviour else "ability"}
+
+    for path, text in sorted(files.items()):
+        if path.startswith("scripts/npc/heroes/"):
+            for entry in (kv.parse(text).get("DOTAHeroes") or {}).values():
+                if isinstance(entry, dict) and isinstance(entry.get("AbilityDefinitions"), dict):
+                    take(entry["AbilityDefinitions"], False)
+    take(kv.parse(files.get("scripts/npc/npc_abilities.txt", "")).get("DOTAAbilities") or {}, False)
+    take(kv.parse(files.get("scripts/npc/items.txt", "")).get("DOTAAbilities") or {}, True)
+    return out
+
+
+def icon_kinds(wanted: list[dict], every: dict[str, dict]) -> dict[str, str]:
+    """Ability id -> `item`, `toggle` or `map` (no hero's or unit's own: a lamp, a portal, a shrine), for the
+    abilities that are not plain hero abilities."""
+    owned = {aid for w in wanted for aid in w.get("abilities", {})}
+    out = {}
+    for aid, a in every.items():
+        kind = a["kind"] if a["kind"] != "ability" else ("ability" if aid in owned else "map")
+        if kind != "ability":
+            out[aid] = kind
+    return out
+
+
+def write_sign(folder) -> str:
+    """The plain sign: a grey disc with a light ring, drawn here."""
+    from PIL import Image, ImageDraw
+
+    n = ICON_SIDE * 2
+    im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse((6, 6, n - 6, n - 6), fill=(70, 74, 80, 255), outline=(205, 210, 215, 255), width=10)
+    d.ellipse((n * 0.42, n * 0.42, n * 0.58, n * 0.58), fill=(205, 210, 215, 255))
+    (folder / "icons").mkdir(parents=True, exist_ok=True)
+    im.resize((ICON_SIDE, ICON_SIDE), Image.LANCZOS).save(folder / SIGN, quality=90, method=4)
+    return SIGN
+
+
+def write_icons(folder, wanted: list[dict], fetch, every: dict[str, dict] | None = None) -> dict[str, str]:
+    """Every ability's and item's icon as `icons/<name>.webp` beside the pack; ability id -> file. `fetch(names)` gives
+    the decoded pictures (texture name -> path) of those the game has. `every` (every_ability): the abilities and items
+    besides the units' own; an id without a picture in the game gets the plain sign (SIGN)."""
     from PIL import Image
 
     want = {aid: a["icon"].lower() for w in wanted for aid, a in w.get("abilities", {}).items()}
+    for aid, a in (every or {}).items():
+        want.setdefault(aid, a["icon"])
     have = fetch(sorted(set(want.values())))
     out: dict[str, str] = {}
     done: dict[str, str] = {}
     for aid, icon in sorted(want.items()):
         src = have.get(icon)
         if src is None:
+            if every is not None:
+                out[aid] = done.get("") or done.setdefault("", write_sign(folder))
             continue
         if icon not in done:
             name = f"icons/{re.sub(r'[^a-z0-9_-]', '_', icon)}.webp"
@@ -95,4 +158,6 @@ def write_icons(folder, wanted: list[dict], fetch) -> dict[str, str]:
                 im.convert("RGB").resize((ICON_SIDE, ICON_SIDE), Image.LANCZOS).save(folder / name, quality=85, method=4)
             done[icon] = name
         out[aid] = done[icon]
+    if every is not None:  # what a cast with no icon of its own shows (an ability the scripts do not list)
+        out["_sign"] = done.get("") or write_sign(folder)
     return out
