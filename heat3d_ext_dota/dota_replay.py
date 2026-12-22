@@ -943,6 +943,8 @@ AIM_WORDS = ("target", "toFrom", "targetFrom")
 HINTS = {
     "version": 1,
     "kind": "dota2-replay",
+    # The map the match is on, as its level is named (`heat3d-dota-maps level`, dota.glb): the viewer loads it under the match.
+    "map": "dota",
     # Source 2's world, as CS2's: Z up, and drawn with Y negated so the map is not mirrored.
     "axes": {"up": "z", "flipX": False, "flipY": True, "flipZ": False, "scale": 1},
     # A hero's hull is 24 units in radius.

@@ -137,6 +137,8 @@ def test_table_places_events_and_counts_lives(tmp_path):
     assert hints["kind"] == "dota2-replay" and hints["axes"]["up"] == "z" and hints["axes"]["flipY"] is True
     assert hints["columns"]["personId"] == "player" and hints["columns"]["sessionId"] == "life"
     assert hints["entity"]["size"] == 48 and hints["hz"] == 2.0
+    # The level's name, so the viewer puts the match on dota.glb by itself.
+    assert hints["map"] == "dota"
     for c in (hints["columns"]["x"], hints["columns"]["time"], *hints["columns"]["extra"]):
         assert c in t.column_names
     rows = t.to_pylist()

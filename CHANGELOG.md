@@ -10,6 +10,7 @@ Who is it, and what is it doing: the model pack holds what 3DHeat needs to move 
   `AbilityChannelAnimation`). The index says how long each lasts, whether it loops, when the blow or the spell goes off
   (`eventAt`, the game's attack and cast point), how fast a run travels (`speed`) and which move only part of the body
   (`layer`). An ability without an animation in the game has no clip. `--fps` sets the keys per second (15).
+- `replay`: the table's hints name the map (`map: "dota"`), so 3DHeat puts the match on its level by itself.
 - `models`: each ability's icon (`icons` in the index) and a portrait of each unit, drawn here from its own model.
 - `models`: a hero's weapon is a part of its own (the last `hull.<n>`, `piece: weapon`). Tiny stands without the tree
   he only gets from an ability.
