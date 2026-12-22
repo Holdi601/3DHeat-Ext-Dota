@@ -398,3 +398,12 @@ def test_a_noisy_surface_map_larger_than_one_byte_per_pixel_is_still_written(tmp
     assert back.shape == noise.shape and np.abs(back - noise).mean() < 12
     # The encoder's buffer is back to Pillow's own size afterwards.
     assert ImageFile.MAXBLOCK == 65536
+
+
+def test_a_tint_mask_whose_alpha_is_zero_keeps_its_weight_when_resized(tmp_path):
+    # The tint mask's alpha is not opacity: Pillow alone would weight its red (the tint weight) by it, to 0.
+    png(tmp_path, "colour", solid((200, 200, 200), size=16))
+    png(tmp_path, "mask", solid((255, 255, 255), alpha=0, size=32))
+    images = s2tex.Images(tmp_path)
+    _, avg = images.make("colour.vtex", tint=(0.5, 0.5, 0.5), mask="mask.vtex")
+    assert abs(avg[0] * 255 - 100) <= 2
