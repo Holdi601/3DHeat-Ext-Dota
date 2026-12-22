@@ -324,15 +324,47 @@ def test_export_writes_the_level_in_its_textures(install, tmp_path, monkeypatch)
     assert "1 trees, 0 buildings" in line and "1 textured" not in line and "textured" in line
     doc, blob = glb.read(out)
     names = [n for n, _, _ in glb.meshes(doc, blob)]
-    assert names == ["ground:grass", "structure:tree"]
+    # The tree model once, instanced: its own shape, its turned outline the coarser level.
+    assert names == ["ground:grass", "plants:test/tree_a"]
     assert doc["images"][0]["mimeType"] == "image/jpeg"
     grass = doc["meshes"][0]["primitives"][0]
     assert "TEXCOORD_0" in grass["attributes"] and "COLOR_0" in grass["attributes"]
-    tree = doc["meshes"][1]["primitives"][0]
-    assert "COLOR_0" in tree["attributes"] and "TEXCOORD_0" not in tree["attributes"]
+    node = next(n for n in doc["nodes"] if n["name"] == "plants:test/tree_a")
+    inst = node["extensions"]["EXT_mesh_gpu_instancing"]["attributes"]
+    assert set(inst) >= {"TRANSLATION", "ROTATION", "SCALE"}
+    assert doc["accessors"][inst["TRANSLATION"]]["count"] == 1
+    assert len(node["extras"]["lods"]) == 1 and node["extras"]["levels"] == ["model", "outline"]
+    assert "lodDistances" not in node["extras"]  # the game gives none: the viewer goes by pixels
+    assert "EXT_mesh_gpu_instancing" in doc["extensionsUsed"]
+    for mesh in [node["mesh"], *node["extras"]["lods"]]:
+        prim = doc["meshes"][mesh]["primitives"][0]
+        assert {"POSITION", "NORMAL", "COLOR_0"} <= set(prim["attributes"]) and "TEXCOORD_0" not in prim["attributes"]
+        assert "baseColorTexture" not in doc["materials"][prim["material"]]["pbrMetallicRoughness"]
     # The collision mesh, as levels before 0.8.0 drew it, is kept in its own scene.
     assert [n for n, _, _ in glb.meshes(doc, blob, scene=glb.scene_named(doc, "collision"))] == ["ground:terrain"]
     assert doc["asset"]["extras"]["heat3dLevelFormat"] == m.LEVEL_FORMAT
+
+
+
+def test_export_keeps_the_old_tree_outlines_on_request(install, tmp_path, monkeypatch):
+    folder, tool = install
+    monkeypatch.setattr(m, "_run", fake_source2viewer([]))
+    out = tmp_path / "out" / "dota.glb"
+    m.export_map("dota", out, game=str(folder), source2viewer=str(tool), trees="outlines", detail=8.0)
+    doc, blob = glb.read(out)
+    assert [n for n, _, _ in glb.meshes(doc, blob)] == ["ground:grass", "structure:tree"]
+    assert not any("extensions" in n for n in doc["nodes"]) and "extensionsUsed" not in doc
+    tree = doc["meshes"][1]["primitives"][0]
+    assert "COLOR_0" in tree["attributes"] and "TEXCOORD_0" not in tree["attributes"]
+
+
+def test_cli_level_defaults_keep_every_triangle_and_instance_trees(tmp_path, monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(m, "export_map", lambda *a, **k: seen.append(k) or "done")
+    assert cli.main(["level", "-o", str(tmp_path / "x.glb")]) == 0
+    assert seen[-1]["detail"] == 0.0 and seen[-1]["trees"] == "plants"
+    assert cli.main(["level", "-o", str(tmp_path / "x.glb"), "--detail", "8", "--tree-outlines"]) == 0
+    assert seen[-1]["detail"] == 8.0 and seen[-1]["trees"] == "outlines"
 
 
 def test_export_writes_the_level(install, tmp_path, monkeypatch):

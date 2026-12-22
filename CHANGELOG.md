@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.14.0
+
+- `level` writes each tree model once, instanced (glTF `EXT_mesh_gpu_instancing`, node `plants:<model>`): the
+  model's own mesh in its materials' colours, its turned outline as the far level, every tree standing it one
+  instance. The viewer draws trees in the plants pass and picks the shape by distance; **Level detail: Full** shows
+  every tree in its model's shape. `--tree-outlines` keeps the outlines in one part (`structure:tree`) as before.
+- `level --detail` defaults to 0: buildings keep every triangle of their models. `--detail 8` thins them as before.
+- `level`: the terrain blends its painted layers per pixel, as the game does, instead of drawing each triangle in the
+  layer that wins at its corners (hard steps along the triangles). Every corner keeps each layer's share
+  (`_LAYER_WEIGHTS`, four bytes adding up to 255) and the material lists its layers (`extras.layers`: slot, texture,
+  colour, and the map from the piece's UV to the layer's own scale and turn). The triangle's own texture stays the
+  winning layer, for viewers that do not blend.
+- `level`: the terrain's layers 2 and 3 are drawn in their own textures. Source2Viewer's export leaves their colour
+  textures out; they are now read from the game's own files, as the normal maps already were.
+
 ## 0.13.0
 
 Who is it, and what is it doing: the model pack holds what 3DHeat needs to move a hero as the game does.

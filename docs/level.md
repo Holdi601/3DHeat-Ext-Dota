@@ -6,7 +6,7 @@ nav_order: 3
 # Building a level: `level`
 
 ```bash
-heat3d-dota-maps level [<map>] -o <file.glb> [--game FOLDER] [--source2viewer EXE] [--detail UNITS]
+heat3d-dota-maps level [<map>] -o <file.glb> [--game FOLDER] [--source2viewer EXE] [--detail UNITS] [--tree-outlines]
 ```
 
 writes the Dota 2 map as level geometry for the 3DHeat viewer: the ground, the
@@ -21,7 +21,8 @@ of the 3DHeat Watcher are drawn in. Code:
 | `-o`, `--out FILE` | the `.glb` to write (required); its folder is made when missing |
 | `--game FOLDER` | the `dota 2 beta` folder or its `game\dota` folder, when Dota 2 is in no Steam library |
 | `--source2viewer EXE` | Source2Viewer's CLI, when it is not found on its own ([list](list.md) says where it looks) |
-| `--detail UNITS` | the buildings' vertex clustering cell in game units (default 8; 0 keeps every triangle) |
+| `--detail UNITS` | the buildings' vertex clustering cell in game units (default 0: every triangle; 8 thins them as before 0.14.0) |
+| `--tree-outlines` | trees as their turned outlines melted into one part `structure:tree`, as before 0.14.0 |
 | `--collision-only` | the level as before 0.8.0: the collision mesh, trees and buildings, untextured |
 
 ## In the game's textures (since 0.8.0)
@@ -38,17 +39,32 @@ material's `extras.vmat`. From those
   512 px, JPEG quality 85 (PNG where alpha is cut out), stored once.
   Foliage the map tints per prop, white in its texture, is drawn leaf green.
 - **The terrain** (`multiblend`, four layers painted per vertex: `TEXCOORD1`
-  holds the amounts of layers 1-3 over layer 0): each triangle in the layer
-  that wins at its corners, each layer in its own texture at its own scale
-  and turn (`g_flTexCoordScale<n>`, `g_flTexCoordRotate<n>`); the true blend
-  of the four, times the painted tint (`TEXCOORD3`), in the vertex colour.
+  holds the amounts of layers 1-3 over layer 0): every corner keeps the
+  share of each layer (`_LAYER_WEIGHTS`, four bytes that add up to 255, one
+  per layer), and the material lists its layers (`extras.layers`: slot,
+  texture, colour and the map from the piece's `TEXCOORD_0` to the layer's
+  own scale and turn, `g_flTexCoordScale<n>`, `g_flTexCoordRotate<n>`), so
+  the viewer blends them per pixel as the game does. Each triangle's own
+  texture is still the layer that wins at its corners, for viewers that do
+  not blend; the true blend of the four, times the painted tint
+  (`TEXCOORD3`), is in the vertex colour. A layer's texture the export
+  leaves out (`g_tColor2`, `g_tColor3`, ...) is read from the game's own
+  files.
 - **Alpha**: `F_ALPHA_TEST` with alpha in the texture is glTF `MASK` at
   `g_flAlphaTestReference`; decals `MASK` lifted 1/2 unit off their surface.
   Additive effects, decals tinted per placement and the black void are left
   out. Water is `water:<material>`, in its colour.
 - **Buildings**: their models' materials, put onto the thinned building by
-  the nearest triangle of the full model. **Trees**: the turned solids as
-  before, crown and trunk in the colours of the model's leaves and bark.
+  the nearest triangle of the full model. **Trees**: each tree model once,
+  instanced (glTF `EXT_mesh_gpu_instancing`, node `plants:<model>`): the
+  model's own mesh, every corner in the colour of its face's material, with
+  its turned solid as the coarser level (`extras.lods`); every tree standing
+  that model is one instance. The game gives no switching distance, so there
+  is no `extras.lodDistances` and the viewer picks the shape by the pixels a
+  tree covers; **Level detail: Full** draws every tree in its model's shape.
+  A mirrored tree (a negative scale) goes to a kind of its own,
+  `plants:<model> mirrored`. With `--tree-outlines`, the turned solids melted
+  into `structure:tree` as before 0.14.0.
 - Every primitive carries `COLOR_0` (sRGB, unsigned bytes): the material's
   colour, which a far or untextured draw shows.
 - Over 5 million triangles, the biggest props (more than 20,000 triangles,
@@ -124,14 +140,15 @@ Tactics board); Radiant is team 1, Dire team 2.
    `destruction`).
 5. **Buildings** are their model's own mesh, thinned by **vertex clustering**:
    every point moves to the mean of the points in its `--detail`-sized cube
-   (default 8 units, about a third of a hero's width), and triangles that
-   collapse or repeat go. 0 keeps every triangle.
+   (`--detail 8`: about a third of a hero's width), and triangles that
+   collapse or repeat go. The default, 0, keeps every triangle.
 6. **Trees** are each model's outline as a low turned solid: its height in five
    bands, each a six-sided ring as wide as most of the model's points at that
    height (the 90th percentile of their distance from the trunk's axis), closed
    at the bottom and pointed at the top - 60 triangles, the model's true height
-   and width. A pine comes out a cone, an oak a ball on a stem. The real meshes
-   would weigh about ten times as much over 2,000-odd trees.
+   and width. A pine comes out a cone, an oak a ball on a stem. In the
+   textured level it is the far level of the tree's own mesh, which is drawn
+   close up (instanced, so 2,000-odd trees cost one model each).
 7. **Placed** as the game places them: scaled by `scales`, turned by `angles`
    (Source's pitch, yaw, roll in degrees), moved to `origin`.
 8. **Into the viewer's frame.** Source2Viewer writes glTF in metres, Y up: the

@@ -134,7 +134,7 @@ then the replays folder of your Dota 2 install and a line per replay.
 
 ```bash
 heat3d-dota-maps level -o levels/dota.glb                # the normal map
-heat3d-dota-maps level dota -o levels/dota.glb --detail 0  # buildings with every triangle
+heat3d-dota-maps level dota -o levels/dota.glb --detail 8 --tree-outlines  # the lighter level of 0.11
 ```
 
 | `level` option | Does |
@@ -142,7 +142,8 @@ heat3d-dota-maps level dota -o levels/dota.glb --detail 0  # buildings with ever
 | `-o`, `--out FILE` | the `.glb` to write (required) |
 | `--game FOLDER` | the `dota 2 beta` folder, when Dota 2 is in no Steam library (also for `list`) |
 | `--source2viewer EXE` | Source2Viewer's CLI, when it is not found on its own (also for `list`) |
-| `--detail UNITS` | the buildings' vertex clustering cell in game units (default 8; 0 keeps every triangle) |
+| `--detail UNITS` | the buildings' vertex clustering cell in game units (default 0: every triangle; 8 thins them as before 0.14.0) |
+| `--tree-outlines` | trees as their turned outlines in one part, as before 0.14.0 (default: each tree model in its own shape, instanced, the outline its far level) |
 | `--collision-only` | the level as before 0.8.0: collision mesh, trees and buildings, untextured (small and quick) |
 
 Since 0.8.0 the level is the map as the game draws it, in its textures (terrain layers, cliffs, props, foliage cut
@@ -181,7 +182,7 @@ as the program prints it: [Command reference](https://holdi601.github.io/3DHeat-
 ### The map
 
 One glTF binary: a node per part, named `ground:terrain`, `structure:terrain`
-(cliffs), `water:<surface>`, `structure:tree` and `structure:<building kind>`,
+(cliffs), `water:<surface>`, `plants:<tree model>` (instanced) and `structure:<building kind>`,
 in the game's units with the Watcher's Dota tables' axes. Load it in the
 viewer's **Background / level** panel with **3D model…** under a Dota table: the
 viewer recognises the map by its parts, keeps it in its level library, and its

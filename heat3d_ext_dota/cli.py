@@ -57,7 +57,8 @@ def cmd_level(args) -> int:
     try:
         line = dota_map.export_map(args.map, args.out, game=args.game, source2viewer=args.source2viewer,
                                    detail=args.detail, say=lambda text: print(text, file=sys.stderr),
-                                   textures=not args.collision_only)
+                                   textures=not args.collision_only,
+                                   trees="outlines" if args.tree_outlines else "plants")
     except FileNotFoundError as e:
         print(f"heat3d-dota-maps: {e}", file=sys.stderr)
         return 2
@@ -143,8 +144,12 @@ def main(argv: list[str] | None = None) -> int:
     where(p)
     p.add_argument("--collision-only", action="store_true",
                    help="the collision mesh, trees and buildings untextured (as before 0.8.0; small and quick)")
-    p.add_argument("--detail", type=float, default=8.0,
-                   help="buildings' vertex clustering cell in game units (default 8; 0 keeps every triangle)")
+    p.add_argument("--detail", type=float, default=0.0,
+                   help="buildings' vertex clustering cell in game units (default 0: every triangle the game has; "
+                        "8 thins them as before 0.14.0)")
+    p.add_argument("--tree-outlines", action="store_true",
+                   help="trees as their turned outlines melted into one part, as before 0.14.0 (default: each tree "
+                        "model in its own shape, instanced, its outline as the far level)")
     p.set_defaults(run=cmd_level)
 
     p = sub.add_parser("layouts", help="towers, barracks, ancients, fountains and spawns as <map>.layouts.json")

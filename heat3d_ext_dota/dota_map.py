@@ -483,6 +483,30 @@ LEVEL_FORMAT = 3
 TREE_COLOURS = ((0.36, 0.27, 0.18), (0.27, 0.36, 0.16))
 
 
+def tree_kinds(model: str, placed: list[Entity], mesh: tuple[np.ndarray, np.ndarray],
+               outline: tuple[np.ndarray, np.ndarray, np.ndarray], pt) -> list:
+    """A tree model's instanced kinds: its own shape (each corner in the colour of its face's material, else the
+    outline's trunk and crown colours by height) then its turned solid `outline`, every tree standing it one
+    instance."""
+    from .levelkinds import make_kinds
+
+    v, t = np.asarray(mesh[0], np.float64), np.asarray(mesh[1], np.int64)
+    col = np.zeros((len(v), 3), np.float32)
+    if len(v):
+        z = v[:, 2]
+        crown = z > z.min() + 0.3 * (z.max() - z.min())
+        col[~crown], col[crown] = TREE_COLOURS
+    if pt is not None and len(t):
+        fl = pt.face_looks(v, t)
+        for k in range(3):
+            col[t[:, k]] = np.array([pt.looks[li].color for li in fl], np.float32)
+    turns = np.array([rotation(*e.angles) * np.array(e.scales)[None, :] for e in placed])
+    origins = np.array([e.origin for e in placed], np.float64)
+    name = model.removeprefix("models/").removesuffix(".vmdl")
+    kinds, _left_out = make_kinds(name, turns, origins, [(v, t, col), outline], ["model", "outline"])
+    return kinds
+
+
 def textured_level(
     world: Path,
     terrain: list[tuple[str, np.ndarray, np.ndarray]],
@@ -491,15 +515,18 @@ def textured_level(
     model_docs: dict[str, tuple[dict, bytes]],
     images,
     out: str | Path,
-    detail: float = 8.0,
+    detail: float = 0.0,
     say: Callable[[str], None] = lambda _: None,
+    trees: str = "plants",
 ) -> tuple[Level, dict]:
     """
     The level as the game draws it: the map's world render (terrain in its
     painted layers, cliffs, props, water) and the buildings in their
-    materials (scene 0); trees as their turned solids in their crown and trunk
-    colours; the collision mesh by surface as before in a second scene named
-    `collision`.
+    materials (scene 0); trees (`trees` "plants", the default) as instanced
+    kinds, each model in its own shape with its turned solid as the coarser
+    level, coloured by the model's materials, or ("outlines", as before
+    0.14.0) as their turned solids melted into one part; the collision mesh by
+    surface as before in a second scene named `collision`.
     """
     from . import s2tex
 
@@ -511,15 +538,15 @@ def textured_level(
     # Buildings and trees come on top (about 0.3M triangles): the world gets the rest of the budget.
     pieces = s2tex.thin(pieces, looks, s2tex.LEVEL_BUDGET - 500_000, stats=stats)
 
-    def emit(name, pos_game, tris, uv, col, look):
+    def emit(name, pos_game, tris, uv, col, look, weights=None):
         mat = w.material(look, images)
-        w.part(name, to_viewer(pos_game), tris, uv if look.image is not None else None, col, mat)
+        w.part(name, to_viewer(pos_game), tris, uv if look.image is not None else None, col, mat, weights=weights)
         stats["drawn"] += len(tris)
         stats["textured"] += len(tris) if look.image is not None else 0
 
     for (cls, key), piece in sorted(pieces.items()):
         pos, tris, uv, col = piece.arrays()
-        emit(f"{cls}:{looks[key].name}", to_game(pos.astype(np.float64)), tris, uv, col, looks[key])
+        emit(f"{cls}:{looks[key].name}", to_game(pos.astype(np.float64)), tris, uv, col, looks[key], piece.weights())
 
     painters: dict[str, object] = {}
 
@@ -536,12 +563,16 @@ def textured_level(
             painters[model] = p
         return painters[model]
 
+    if trees not in ("plants", "outlines"):
+        raise ValueError(f"trees must be 'plants' or 'outlines', not {trees!r}")
+    trees_as_plants = trees == "plants"
     level = build(terrain, [], {}, detail=detail)  # the collision mesh's parts, for the second scene
     trees = buildings = 0
     missing: set[str] = set()
     built: dict[tuple[str, int], s2tex.Piece] = {}
     thinned: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     tree_shapes: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+    standing: dict[str, list[Entity]] = {}
     for e in entities:
         mesh = models.get(e.model)
         if e.classname != TREE and e.classname not in BUILDINGS:
@@ -563,9 +594,12 @@ def textured_level(
                     for k in range(3):
                         col[t[:, k]] = np.array([pt.looks[li].color for li in fl], np.float32)
                 tree_shapes[e.model] = (v, t, col)
+            trees += 1
+            if trees_as_plants:
+                standing.setdefault(e.model, []).append(e)
+                continue
             v, t, col = tree_shapes[e.model]
             built.setdefault(("structure:tree", -1), s2tex.Piece()).add(e.place(v), t, None, col)
-            trees += 1
             continue
         part = f"structure:{BUILDINGS[e.classname]}"
         if e.model not in thinned:
@@ -585,6 +619,11 @@ def textured_level(
         pos, tris, uv, col = piece.arrays()
         look = looks.get((part, lid)) or s2tex.Look(name=part.split(":", 1)[1], color=tuple(col.mean(0).tolist()))
         emit(part, pos.astype(np.float64), tris, uv, col, look)
+    for model, placed in sorted(standing.items()):
+        for k in tree_kinds(model, placed, models[model], tree_shapes[model], painter(model)):
+            w.kind(k)
+            stats["drawn"] += k.triangles[0] * k.count
+            stats["kinds"] = stats.get("kinds", 0) + 1
     for name, p, t in level.parts:
         w.flat_part(name, p, t, scene=1)
     w.scenes[0]["name"] = "level"
@@ -602,12 +641,15 @@ def export_map(
     out: str | Path,
     game: str | None = None,
     source2viewer: str | None = None,
-    detail: float = 8.0,
+    detail: float = 0.0,
     say: Callable[[str], None] = lambda _: None,
     textures: bool = True,
+    trees: str = "plants",
 ) -> str:
     """Writes the map's level to `out`; returns a line saying what it holds. Without `textures`, the collision mesh,
-    trees and buildings untextured, as before 0.8.0."""
+    trees and buildings untextured, as before 0.8.0. `trees`: "plants" (instanced, each model in its own shape) or
+    "outlines" (their turned solids in one part, as before 0.12.0); `detail`: the buildings' clustering cell (0, the
+    default: every triangle)."""
     folder = game_folder(game)
     vpk = find_vpk(name, folder)
     tool = find_source2viewer(source2viewer)
@@ -659,7 +701,7 @@ def export_map(
             del docs
             images = s2tex.Images(tmp, s2tex.LEVEL_SIDE, s2tex.LEVEL_SURFACE_SIDE)
             level, stats = textured_level(world, terrain, entities, models, model_docs if wanted else {}, images, out,
-                                          detail, say)
+                                          detail, say, trees=trees)
             line = (f"{out}: {stem}, {stats['drawn']:,} triangles drawn ({stats['textured']:,} textured, "
                     f"{stats['images']} images, {stats['image_mb']:.1f} MB); {level.trees:,} trees, "
                     f"{level.buildings:,} buildings")

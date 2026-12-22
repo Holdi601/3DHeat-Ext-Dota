@@ -50,7 +50,7 @@ options:
 ```text
 usage: heat3d-dota-maps level [-h] -o OUT [--game GAME]
                               [--source2viewer SOURCE2VIEWER] [--collision-only]
-                              [--detail DETAIL]
+                              [--detail DETAIL] [--tree-outlines]
                               [map]
 
 positional arguments:
@@ -67,8 +67,11 @@ options:
                         then the current folder and this tool's)
   --collision-only      the collision mesh, trees and buildings untextured (as before
                         0.8.0; small and quick)
-  --detail DETAIL       buildings' vertex clustering cell in game units (default 8; 0
-                        keeps every triangle)
+  --detail DETAIL       buildings' vertex clustering cell in game units (default 0:
+                        every triangle the game has; 8 thins them as before 0.14.0)
+  --tree-outlines       trees as their turned outlines melted into one part, as before
+                        0.14.0 (default: each tree model in its own shape, instanced,
+                        its outline as the far level)
 ```
 
 ### `heat3d-dota-maps layouts`
@@ -111,8 +114,8 @@ options:
 ### `heat3d-dota-maps models`
 
 ```text
-usage: heat3d-dota-maps models [-h] [-o OUT] [--only ONLY [ONLY ...]] [--fps FPS] [--game GAME]
-                               [--source2viewer SOURCE2VIEWER]
+usage: heat3d-dota-maps models [-h] [-o OUT] [--only ONLY [ONLY ...]] [--fps FPS]
+                               [--game GAME] [--source2viewer SOURCE2VIEWER]
 
 options:
   -h, --help            show this help message and exit

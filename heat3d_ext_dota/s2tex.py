@@ -162,6 +162,10 @@ class Look:
     surface: Surface | None = None
     #: Light along the outline the material adds (`rim_light`): (strength, sRGB colour); None for none.
     rim: tuple[float, tuple[float, float, float]] | None = None
+    #: A painted layer: its slot in the material (Dota's 0-3, CS2's 0-1), and every layer of its material with the
+    #: affine map from this layer's UV to that layer's (`blend_uv`), so a reader can blend them per pixel.
+    slot: int = 0
+    blend: list = field(default_factory=list, compare=False, repr=False)
 
 
 #: A hero material's rim light (`g_flRimLightScale` times the share of its surface its rim mask lets through) that
@@ -571,9 +575,11 @@ def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look
             layer.uv = (1.0 / s, 1.0 / s, float(off[0]), float(off[1]))
             layer.rotate = float(floats.get(f"g_flTexCoordRotate{k}", 0.0))
             layer.surface = images.surface(surface_spec(shader, texs, floats, flags, k))
+            layer.slot = k
             look.layers.append(layer)
         if not look.layers:
             return look
+        _link_layers(look.layers)
         look.blend = "dota"
         look.color = look.layers[0].color
         return look
@@ -588,8 +594,10 @@ def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look
             layer.image, avg = images.make(tex, t)
             layer.color = avg or t
             layer.surface = images.surface(surface_spec(shader, texs, floats, flags, k + 1))
+            layer.slot = k
             look.layers.append(layer)
         if all(ly.image is not None for ly in look.layers):
+            _link_layers(look.layers)
             look.blend = "cs2"
             look.color = look.layers[0].color
             return look
@@ -638,8 +646,9 @@ def resolve(material: dict, images: Images, uri_stem: str | None = None) -> Look
 
 
 #: Textures a material names that Source2Viewer's glTF export may leave out (it writes what glTF has a slot for):
-#: read from the game's packages instead (`fetch`).
-FETCH_KEY = re.compile(r"^g_t(Masks[12]|Detail|Specular\d?|Normal\d?|Layer2NormalRoughness|TintMask|AmbientOcclusion)$")
+#: read from the game's packages instead (`fetch`). Dota's painted terrain came without the colour of its layers 2 and 3.
+FETCH_KEY = re.compile(r"^g_t(Masks[12]|Detail|Specular\d?|Normal\d?|Layer2NormalRoughness|TintMask|AmbientOcclusion"
+                       r"|Color\d?|ColorA|Layer[12]Color|Albedo|BaseColor)$")
 _VTEX_INDEX: dict[str, dict[str, str]] = {}
 
 
@@ -770,6 +779,36 @@ def uri_stems(doc: dict) -> list[str | None]:
     return out
 
 
+def _affine(look: Look) -> tuple[np.ndarray, np.ndarray]:
+    """`_uv` as uv' = A @ uv + b."""
+    su, sv, ou, ov = look.uv
+    a = np.diag([su, sv]).astype(np.float64)
+    if look.rotate:
+        r = np.radians(look.rotate)
+        c, s = np.cos(r), np.sin(r)
+        a = a @ np.array([[c, -s], [s, c]])
+        return a, 0.5 - a @ np.array([0.5, 0.5]) + np.array([ou, ov])
+    return a, np.array([ou, ov], np.float64)
+
+
+def blend_uv(to: Look, frm: Look) -> list[float]:
+    """
+    The map from layer `frm`'s UV to layer `to`'s, both drawn from the same
+    texture coordinates: [a, b, c, d, e, f] with u' = a*u + b*v + e and
+    v' = c*u + d*v + f.
+    """
+    at, bt = _affine(to)
+    af, bf = _affine(frm)
+    m = at @ np.linalg.inv(af)
+    t = bt - m @ bf
+    return [float(m[0, 0]), float(m[0, 1]), float(m[1, 0]), float(m[1, 1]), float(t[0]), float(t[1])]
+
+
+def _link_layers(layers: list[Look]) -> None:
+    for ly in layers:
+        ly.blend = [(other, blend_uv(other, ly)) for other in layers]
+
+
 def _uv(uv: np.ndarray, look: Look) -> np.ndarray:
     su, sv, ou, ov = look.uv
     if look.rotate:
@@ -807,14 +846,22 @@ class Piece:
     uv: list = field(default_factory=list)
     color: list = field(default_factory=list)
     count: int = 0
+    #: A painted layer's pieces: the share of each of its material's layers at every vertex (n x 4, by `Look.slot`).
+    weight: list = field(default_factory=list)
 
-    def add(self, pos, tris, uv, col):
+    def add(self, pos, tris, uv, col, weights=None):
         used, inverse = np.unique(tris.ravel(), return_inverse=True)
         self.positions.append(pos[used].astype(np.float32))
         self.triangles.append((inverse.reshape(-1, 3) + self.count).astype(np.uint32))
         self.uv.append(uv[used].astype(np.float32) if uv is not None else np.zeros((len(used), 2), np.float32))
         self.color.append(col[used].astype(np.float32))
+        if weights is not None:
+            self.weight.append(np.asarray(weights, np.float32)[used])
         self.count += len(used)
+
+    def weights(self) -> np.ndarray | None:
+        """The layer shares, n x 4, or None for a piece that is not a painted layer's."""
+        return np.concatenate(self.weight) if self.weight else None
 
     def arrays(self):
         return (np.concatenate(self.positions), np.concatenate(self.triangles), np.concatenate(self.uv),
@@ -871,7 +918,10 @@ def world_parts(doc: dict, blob: bytes, images: Images, ground: float = 0.7, ski
         if look.layers:
             if look.blend == "dota":
                 w = blend_weights(p.extra, len(pos))
-                layer_cols = np.array([ly.color for ly in look.layers] + [look.layers[-1].color] * (4 - len(look.layers)), np.float32)[:4]
+                # By slot: a layer the material leaves out (no colour texture named) keeps its column, drawn in layer 0's colour.
+                layer_cols = np.tile(np.array(look.layers[0].color, np.float32), (4, 1))
+                for ly in look.layers:
+                    layer_cols[ly.slot] = ly.color
                 # TEXCOORD3 is the tint painted per vertex, sRGB as stored.
                 tint = np.clip(p.extra["_TEXCOORD_3"][:, :3], 0, 1) if "_TEXCOORD_3" in p.extra else 1.0
             else:
@@ -881,8 +931,12 @@ def world_parts(doc: dict, blob: bytes, images: Images, ground: float = 0.7, ski
                 layer_cols = np.array([ly.color for ly in look.layers], np.float32)
                 tint = vcol if vcol is not None else 1.0
             col = (w @ layer_cols) * tint
-            win = w[tris].sum(axis=1).argmax(axis=1)
-            win = np.minimum(win, len(look.layers) - 1)
+            # Each triangle goes to the layer that wins it (what a reader without blending draws), and every vertex
+            # carries the share of all four (`_LAYER_WEIGHTS`), which a reader that blends uses instead, per pixel.
+            share = np.zeros((len(pos), 4), np.float32)
+            share[:, : w.shape[1]] = w
+            slots = np.array([ly.slot for ly in look.layers])
+            win = share[tris][:, :, slots].sum(axis=1).argmax(axis=1)
             cls = classify(up, look, ground)
             for k, layer in enumerate(look.layers):
                 key = f"{look.name}#{k}"
@@ -891,7 +945,7 @@ def world_parts(doc: dict, blob: bytes, images: Images, ground: float = 0.7, ski
                     sel = (win == k) & (cls == ci)
                     if sel.any():
                         uv = _uv(p.uv, layer) if p.uv is not None else None
-                        pieces.setdefault((cname, key), Piece()).add(pos, tris[sel], uv, col)
+                        pieces.setdefault((cname, key), Piece()).add(pos, tris[sel], uv, col, share)
             continue
         col = np.tile(np.array(look.color, np.float32), (len(pos), 1))
         if vcol is not None:
@@ -1007,6 +1061,21 @@ def surface_fields(m: dict, surface: Surface | None, texture) -> None:
         pbr["metallicFactor"] = surface.metal
 
 
+def layer_weights(weights) -> np.ndarray:
+    """Layer shares (n x 4, any scale) as normalised bytes that add up to 255 at every vertex (0 0 0 0 stays)."""
+    w = np.clip(np.asarray(weights, np.float64), 0, None)
+    total = w.sum(axis=1, keepdims=True)
+    w = np.divide(w, total, out=np.zeros_like(w), where=total > 0) * 255
+    q = np.floor(w).astype(np.int64)
+    # The bytes lost to rounding down go to the largest remainders, so the four always add up to 255.
+    short = np.where(total[:, 0] > 0, 255 - q.sum(axis=1), 0)
+    order = np.argsort(-(w - q), axis=1, kind="stable")
+    for k in range(3):
+        rows = short > k
+        q[rows, order[rows, k]] += 1
+    return np.ascontiguousarray(q.astype(np.uint8))
+
+
 class Writer:
     """A .glb of textured parts (one node, one mesh, one primitive each), optional extra scenes of plain parts."""
 
@@ -1049,7 +1118,8 @@ class Writer:
 
     def material(self, look: Look, images: Images | None) -> int:
         key = (look.name, look.image, look.alpha, look.cutoff, look.double, look.color, look.opacity,
-               look.surface.key() if look.surface else None)
+               look.surface.key() if look.surface else None,
+               tuple((o.slot, o.image, tuple(o.color), tuple(m)) for o, m in look.blend))
         if key in self._mat:
             return self._mat[key]
         lin = [float(c) ** 2.2 for c in look.color]
@@ -1070,12 +1140,22 @@ class Writer:
             m["doubleSided"] = True
         if look.kind:
             m["extras"] = {"kind": look.kind}
+        if look.blend and images is not None:
+            # Every layer of the painted material, to blend per pixel by the primitive's `_LAYER_WEIGHTS`.
+            layers = []
+            for other, uv in sorted(look.blend, key=lambda b: b[0].slot):
+                entry: dict = {"slot": other.slot, "uv": [round(x, 6) for x in uv],
+                               "color": [round(float(c), 4) for c in other.color]}
+                if other.image is not None:
+                    entry["texture"] = self.image(images, other.image)
+                layers.append(entry)
+            m.setdefault("extras", {})["layers"] = layers
         self.materials.append(m)
         self._mat[key] = len(self.materials) - 1
         return self._mat[key]
 
     def part(self, name: str, positions, triangles, uv=None, color=None, material: int | None = None,
-             scene: int = 0, extras: dict | None = None) -> None:
+             scene: int = 0, extras: dict | None = None, weights=None) -> None:
         attrs = {"POSITION": self._acc(np.ascontiguousarray(positions, np.float32), "VEC3", 5126, 34962, bounds=True)}
         if uv is not None:
             attrs["TEXCOORD_0"] = self._acc(np.ascontiguousarray(uv, np.float32), "VEC2", 5126, 34962)
@@ -1083,6 +1163,8 @@ class Writer:
             c8 = np.clip(np.asarray(color, np.float32) * 255 + 0.5, 0, 255).astype(np.uint8)
             c8 = np.concatenate([c8[:, :3], np.full((len(c8), 1), 255, np.uint8)], axis=1)
             attrs["COLOR_0"] = self._acc(np.ascontiguousarray(c8), "VEC4", 5121, 34962, normalized=True)
+        if weights is not None:
+            attrs["_LAYER_WEIGHTS"] = self._acc(layer_weights(weights), "VEC4", 5121, 34962, normalized=True)
         prim = {"attributes": attrs, "indices": self._acc(np.ascontiguousarray(triangles, np.uint32).ravel(), "SCALAR", 5125, 34963)}
         if material is not None:
             prim["material"] = material
@@ -1091,6 +1173,50 @@ class Writer:
         if extras:
             node["extras"] = extras
         self.nodes.append(node)
+        while len(self.scenes) <= scene:
+            self.scenes.append({"nodes": []})
+        self.scenes[scene]["nodes"].append(len(self.nodes) - 1)
+
+    def kind(self, k, scene: int = 0) -> None:
+        """An instanced kind (`levelkinds.Kind`): a node with `EXT_mesh_gpu_instancing` over its finest shape, the
+        coarser shapes' meshes in `extras.lods`. Shapes are plain (white material, colours per vertex, sRGB)."""
+        from .levelkinds import vertex_normals
+
+        if not k.count or not k.shapes or not len(k.shapes[0][1]):
+            return
+        if "instanced" not in self._mat:
+            self.materials.append({"name": "instanced", "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0, "roughnessFactor": 1.0}})
+            self._mat["instanced"] = len(self.materials) - 1
+        label = f"plants:{k.name}"
+        ids = []
+        for i, (v, f, c) in enumerate(k.shapes):
+            v = np.ascontiguousarray(v, np.float32)
+            c8 = np.clip(np.asarray(c, np.float32) * 255 + 0.5, 0, 255).astype(np.uint8)
+            c8 = np.concatenate([c8[:, :3], np.full((len(c8), 1), 255, np.uint8)], axis=1)
+            attrs = {
+                "POSITION": self._acc(v, "VEC3", 5126, 34962, bounds=True),
+                "NORMAL": self._acc(vertex_normals(v, f), "VEC3", 5126, 34962),
+                "COLOR_0": self._acc(np.ascontiguousarray(c8), "VEC4", 5121, 34962, normalized=True),
+            }
+            prim = {"attributes": attrs, "material": self._mat["instanced"],
+                    "indices": self._acc(np.ascontiguousarray(f, np.uint32).ravel(), "SCALAR", 5125, 34963)}
+            self.meshes.append({"name": label if i == 0 else f"{label} {k.labels[i]}", "primitives": [prim]})
+            ids.append(len(self.meshes) - 1)
+
+        def inst(data, kind, bounds=False):
+            return self._acc(np.ascontiguousarray(data, np.float32), kind, 5126, None, bounds=bounds)
+
+        attrs = {"TRANSLATION": inst(k.translation, "VEC3", bounds=True), "ROTATION": inst(k.rotation, "VEC4"),
+                 "SCALE": inst(k.scale, "VEC3")}
+        if k.rows is not None:
+            for r in range(3):
+                attrs[f"_ROW{r}"] = inst(np.asarray(k.rows)[:, r, :], "VEC4")
+        self.nodes.append({"name": label, "mesh": ids[0],
+                           "extensions": {"EXT_mesh_gpu_instancing": {"attributes": attrs}},
+                           "extras": {"kind": k.name, "family": "trees", "lods": ids[1:], "levels": list(k.labels),
+                                      "triangles": k.triangles, "count": int(k.count),
+                                      "height": round(float(k.height), 3)}})
         while len(self.scenes) <= scene:
             self.scenes.append({"nodes": []})
         self.scenes[scene]["nodes"].append(len(self.nodes) - 1)
@@ -1125,6 +1251,9 @@ class Writer:
         }
         if extras:
             doc["asset"]["extras"] = extras
+        if any("extensions" in n for n in self.nodes):
+            # Not required: a reader without it still shows each kind's finest shape once, at the origin.
+            doc["extensionsUsed"] = ["EXT_mesh_gpu_instancing"]
         if self.materials:
             doc["materials"] = self.materials
         if self.textures:

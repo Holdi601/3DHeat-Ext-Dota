@@ -92,6 +92,103 @@ def test_painted_layers_split_triangles_by_the_layer_that_wins(images):
     assert w[0].tolist() == [1, 0, 0, 0] and w[1].tolist() == [0, 1, 0, 0]
 
 
+def test_every_painted_layer_colour_is_fetched_when_the_export_left_it_out():
+    # Regression: Source2Viewer's glTF export leaves out the colour of Dota's terrain layers 2 and 3, and the
+    # fetch only asked for masks and maps, so those layers were drawn flat in their tint.
+    doc = {"materials": [mat("blends/mod", "multiblend.vfx", texs={f"g_tColor{k}": f"layer{k}_color.vtex" for k in range(4)})]}
+    assert s2tex.wanted_textures([doc]) == {f"layer{k}_color" for k in range(4)}
+
+
+def test_blend_uv_maps_one_layers_uv_onto_anothers():
+    a = s2tex.Look(name="a", uv=(0.2, 0.2, 0.1, -0.3), rotate=7.0)
+    b = s2tex.Look(name="b", uv=(1 / 3, 1 / 3, 0.0, 0.0), rotate=0.0)
+    c = s2tex.Look(name="c", uv=(0.5, 0.25, 0.5, 0.0), rotate=45.0)
+    raw = np.random.default_rng(1).uniform(-50, 50, (20, 2)).astype(np.float32)
+    for to in (a, b, c):
+        for frm in (a, b, c):
+            m = s2tex.blend_uv(to, frm)
+            u = s2tex._uv(raw, frm).astype(np.float64)
+            got = np.stack([m[0] * u[:, 0] + m[1] * u[:, 1] + m[4], m[2] * u[:, 0] + m[3] * u[:, 1] + m[5]], axis=1)
+            assert got == pytest.approx(s2tex._uv(raw, to).astype(np.float64), abs=2e-3)
+
+
+def test_layer_weights_are_bytes_that_add_up_to_255():
+    w = s2tex.layer_weights(np.array([[1, 1, 1, 0], [0.2, 0.3, 0.5, 0], [0, 0, 0, 0], [3, 0, 0, 1]], np.float32))
+    assert w.dtype == np.uint8 and w.shape == (4, 4)
+    assert w.sum(axis=1).tolist() == [255, 255, 0, 255]
+    assert w[3].tolist() == [191, 0, 0, 64]
+
+
+def _painted_export(tmp_path):
+    """A glTF of one painted terrain quad strip: layer 1 rises from 0 to 1 along x, layer 2 is painted on the end."""
+    png(tmp_path, "l0", solid((200, 100, 50)))
+    png(tmp_path, "l1", solid((40, 160, 40)))
+    png(tmp_path, "l2", solid((90, 90, 200)))
+    images = s2tex.Images(tmp_path, 64)
+    w = s2tex.Writer("test")
+    x = np.repeat(np.arange(5, dtype=np.float32), 2)
+    pos = np.stack([x, np.zeros_like(x), np.tile([0.0, 1.0], 5).astype(np.float32)], axis=1)
+    tris = np.array([[2 * i, 2 * i + 1, 2 * i + 2] for i in range(4)] + [[2 * i + 1, 2 * i + 3, 2 * i + 2] for i in range(4)],
+                    np.uint32)
+    w.part("terrain", pos, tris, pos[:, [0, 2]] * 0.5, None, None)
+    paint = np.zeros((len(pos), 4), np.float32)
+    paint[:, 0] = x / 4  # layer 1 over layer 0
+    paint[-2:, 1] = 1.0  # layer 2 at the far end
+    prim = w.meshes[0]["primitives"][0]
+    prim["attributes"]["_TEXCOORD_1"] = w._acc(paint, "VEC4", 5126, 34962)
+    w.materials.append(mat("blends/mod", "multiblend.vfx",
+                           texs={"g_tColor0": "l0", "g_tColor1": "l1", "g_tColor2": "l2"},
+                           floats={"g_flTexCoordScale0": 2.0, "g_flTexCoordScale1": 4.0, "g_flTexCoordRotate1": 10.0,
+                                   "g_flTexCoordScale2": 1.0}))
+    prim["material"] = 0
+    w.write(tmp_path / "world.glb")
+    return images
+
+
+def test_painted_terrain_keeps_every_layers_share_at_each_vertex(tmp_path):
+    images = _painted_export(tmp_path)
+    doc, blob = glb.read(tmp_path / "world.glb")
+    pieces, looks = s2tex.world_parts(doc, blob, images, ground=0.5)
+    assert {k for _, k in pieces} == {"mod#0", "mod#1", "mod#2"}
+    for (_, key), piece in pieces.items():
+        w = piece.weights()
+        assert w is not None and w.shape == (piece.count, 4)
+        assert w.sum(axis=1) == pytest.approx(np.ones(piece.count), abs=1e-5)
+    # The vertex at x = 2 lies in more than one piece; it has the same shares in each.
+    at = [p.weights()[np.argmin(np.linalg.norm(np.concatenate(p.positions) - [2, 0, 0], axis=1))] for p in pieces.values()
+          if (np.linalg.norm(np.concatenate(p.positions) - [2, 0, 0], axis=1) < 1e-6).any()]
+    assert len(at) >= 2 and all(np.allclose(a, at[0]) for a in at) and at[0][:2] == pytest.approx([0.5, 0.5])
+
+
+def test_painted_terrain_is_written_with_its_layers_and_weights(tmp_path):
+    images = _painted_export(tmp_path)
+    doc, blob = glb.read(tmp_path / "world.glb")
+    pieces, looks = s2tex.world_parts(doc, blob, images, ground=0.5)
+    w = s2tex.Writer("test")
+    for (cls, key), piece in sorted(pieces.items()):
+        pos, tris, uv, col = piece.arrays()
+        w.part(f"{cls}:{key}", pos, tris, uv, col, w.material(looks[key], images), weights=piece.weights())
+    w.write(tmp_path / "level.glb")
+    out, oblob = glb.read(tmp_path / "level.glb")
+    seen = 0
+    for mesh in out["meshes"]:
+        prim = mesh["primitives"][0]
+        acc = out["accessors"][prim["attributes"]["_LAYER_WEIGHTS"]]
+        assert acc["componentType"] == 5121 and acc["normalized"] and acc["type"] == "VEC4"
+        weights = glb._accessor(out, oblob, prim["attributes"]["_LAYER_WEIGHTS"])
+        assert (weights.astype(int).sum(axis=1) == 255).all()
+        m = out["materials"][prim["material"]]
+        layers = m["extras"]["layers"]
+        assert [ly["slot"] for ly in layers] == [0, 1, 2]
+        assert all("texture" in ly and len(ly["uv"]) == 6 for ly in layers)
+        # The primitive's own texture is one of the layers, mapped onto itself.
+        own = m["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+        mine = next(ly for ly in layers if ly["texture"] == own)
+        assert mine["uv"] == pytest.approx([1, 0, 0, 1, 0, 0], abs=1e-6)
+        seen += 1
+    assert seen == 3
+
+
 def test_painter_gives_welded_and_simplified_meshes_their_materials(images):
     p = s2tex.Painter(images)
     a = p.look_of(mat("wall", texs={"g_tColor": "wall_color"}), None)
@@ -275,7 +372,7 @@ def test_without_a_surface_size_nothing_changes(images):
 def test_fetch_asks_the_package_only_for_what_the_export_left_out(tmp_path, monkeypatch):
     doc = {"materials": [mat("hero", "hero.vfx", texs={"g_tColor": "c.vtex", "g_tMasks1": "m1_tga_1.vtex",
                                                         "g_tMasks2": "m2_tga_2.vtex", "g_tNormal": "n.vtex"})]}
-    assert s2tex.wanted_textures([doc]) == {"m1_tga_1", "m2_tga_2", "n"}
+    assert s2tex.wanted_textures([doc]) == {"c", "m1_tga_1", "m2_tga_2", "n"}
     monkeypatch.setitem(s2tex._VTEX_INDEX, str(tmp_path / "pak01_dir.vpk"),
                         {"m1_tga_1": "materials/models/m1_tga_1.vtex_c", "n": "materials/n.vtex_c"})
     (tmp_path / "pak01_dir.vpk").write_bytes(b"")
