@@ -181,7 +181,7 @@ def test_maps_output_unchanged():
     """Same folder and outputs; what was written before 0.13.0 (models without joints, clips and icons) is outdated, so the
     app offers it again."""
     g = S.SPEC.games[0]
-    assert (g.key, g.subdir, g.output_version) == ("dota", "dota", "0.13.0")
+    assert (g.key, g.subdir, g.output_version) == ("dota", "dota", "0.15.0")
     assert S.SPEC.has_maps() and S.SPEC.replays.extensions == (".dem",)
 
 

@@ -407,3 +407,12 @@ def test_a_tint_mask_whose_alpha_is_zero_keeps_its_weight_when_resized(tmp_path)
     images = s2tex.Images(tmp_path)
     _, avg = images.make("colour.vtex", tint=(0.5, 0.5, 0.5), mask="mask.vtex")
     assert abs(avg[0] * 255 - 100) <= 2
+
+
+def test_a_painted_terrain_reads_with_the_world_nodes_tints_given(tmp_path):
+    # Regression: the painted layers' own vertex tint shadowed the tint lookup (a TypeError on the real map).
+    images = _painted_export(tmp_path)
+    doc, blob = glb.read(tmp_path / "world.glb")
+    asked = []
+    pieces, looks = s2tex.world_parts(doc, blob, images, ground=0.5, tint=lambda p: asked.append(p.index) or None)
+    assert asked == [0] and {k for _, k in pieces} == {"mod#0", "mod#1", "mod#2"}

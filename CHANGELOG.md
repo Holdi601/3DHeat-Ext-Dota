@@ -1,12 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
+- `level`: rocks, bones, cliffs and other props in the colour the map gives each placement. The world nodes'
+  tints (`m_vTintColor`: one per draw call of a merged mesh, one per placed copy of a model, matched by its
+  origin), which the glTF export leaves out, are read from the map's world nodes and written as the parts' vertex
+  colour, which the material says multiplies its image (`extras.tintByVertexColor`): one image per material however
+  many tints. Before, materials the map tints were drawn in their white or grey base. Levels made before 0.15.0
+  count as outdated.
+- A tint mask resized to its colour image keeps its weight where its alpha is 0 or low: each channel is
+  resized on its own (Pillow weights an RGBA picture's colour by its alpha, which dropped the tint there).
 - An extract that writes an empty or broken .glb (or any other empty file) is no longer recorded as
   installed: the map fails with "<file>: empty or broken glTF, not installed", and the status shows such a
   file already in the levels folder as `changed`, so the program offers to extract it again.
-- A tint mask resized to its colour image keeps its weight where its alpha is 0 or low: each channel is
-  resized on its own (Pillow weights an RGBA picture's colour by its alpha, which dropped the tint there).
 
 ## 0.14.0
 

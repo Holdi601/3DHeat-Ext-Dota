@@ -417,3 +417,94 @@ def test_install_and_tool_are_found(install, monkeypatch):
         m.find_vpk("nope", folder / "game" / "dota")
     monkeypatch.setenv("HEAT3D_SOURCE2VIEWER", str(tool))
     assert m.find_source2viewer() == tool
+
+
+NODE_TEXT = """{
+	m_sceneObjects =
+	[
+		{
+			m_vTransform =
+			[
+				[ 1.0, 0.0, 0.0, 100.0 ],
+				[ 0.0, 1.0, 0.0, 200.0 ],
+				[ 0.0, 0.0, 1.0, 10.0 ],
+			]
+			m_vTintColor = [ 0.5, 0.25, 1.0, 1.0 ]
+			m_renderableModel = resource:"models/props/rock_a.vmdl"
+		},
+		{
+			m_vTransform =
+			[
+				[ 1.0, 0.0, 0.0, -300.0 ],
+				[ 0.0, 1.0, 0.0, 40.0 ],
+				[ 0.0, 0.0, 1.0, 0.0 ],
+			]
+			m_vTintColor = [ 1.0, 0.0, 0.0, 1.0 ]
+			m_renderableModel = resource:"models/props/rock_a.vmdl"
+		},
+	]
+	m_aggregateSceneObjects =
+	[
+		{
+			m_aggregateMeshes =
+			[
+				{
+					m_nDrawCallIndex = 0
+					m_vTintColor = [ 255, 0, 0 ]
+				},
+				{
+					m_nDrawCallIndex = 1
+					m_vTintColor = [ 0, 255, 51 ]
+				},
+			]
+			m_renderableModel = resource:"maps/m/worldnodes/N0_lr0_agg_prop_bones_0.vmdl"
+		},
+	]
+}"""
+
+
+def test_world_node_tints_by_draw_call_and_by_the_nearest_copy():
+    from types import SimpleNamespace
+
+    from heat3d_ext_dota import dota_map
+
+    aggregates, objects = dota_map.parse_tints(NODE_TEXT)
+    assert aggregates == {"n0_lr0_agg_prop_bones_0": {0: (1.0, 0.0, 0.0), 1: (0.0, 1.0, 0.2)}}
+    assert objects["rock_a"] == [((0.5, 0.25, 1.0), (100.0, 200.0, 10.0)), ((1.0, 0.0, 0.0), (-300.0, 40.0, 0.0))]
+    tint = dota_map.tint_lookup(aggregates, objects)
+    inch = dota_map.INCH
+
+    def prim(mesh, node, index=0, game=(0.0, 0.0, 0.0)):
+        # glTF frame of the export: (game Y, game Z, game X) in metres.
+        x, y, z = game
+        return SimpleNamespace(mesh=mesh, node=node, index=index, origin=(y * inch, z * inch, x * inch))
+
+    assert tint(prim("n0_lr0_agg_prop_bones_0.meshset_0", "", 1)) == (0.0, 1.0, 0.2)
+    # The world export writes each draw call of an aggregate as a mesh of its own, numbered from 1.
+    assert tint(prim("n0_lr0_agg_prop_bones_0_fragment2", "n0_lr0_agg_prop_bones_0_fragment2")) == (0.0, 1.0, 0.2)
+    assert tint(prim("rock_a", "rock_a", game=(101.0, 199.0, 10.0))) == (0.5, 0.25, 1.0)
+    assert tint(prim("rock_a", "rock_a", game=(-300.0, 40.0, 2.0))) == (1.0, 0.0, 0.0)
+    assert tint(prim("rock_a", "rock_a", game=(5000.0, 0.0, 0.0))) is None  # no copy there
+    assert tint(prim("tree", "tree")) is None
+
+
+def test_a_map_tint_rides_in_the_vertices_and_the_image_stays_one():
+    from heat3d_ext_dota import s2tex
+
+    look = s2tex.Look(name="rocks", image=1, color=(0.4, 0.5, 0.3),
+                      made=(("rocks.vtex", None, False, 0.5, None), (1.0, 1.0, 0.5)))
+    cache: dict = {}
+    a = s2tex.vertex_tinted(look, cache)
+    assert s2tex.vertex_tinted(look, cache) is a and len(cache) == 1
+    # The same image, named apart from the untinted parts (whose vertex colour is the image's average).
+    assert a.image == 1 and a.tint_vertex and not look.tint_vertex and a.name == "rocks tinted"
+    assert s2tex._untinted("rocks tinted@1/OPAQUE") == s2tex._untinted("rocks@1/OPAQUE") == "rocks/OPAQUE"
+
+    class Images:
+        blobs = {1: (b"\x89PNG", "image/png")}
+
+    w = s2tex.Writer("test")
+    flat = s2tex.Look(name="paint", color=(0.5, 0.5, 0.5), tint_vertex=True)
+    mats = [w.materials[w.material(lk, Images())] for lk in (look, a, flat)]
+    # Only a textured material tinted by the map says its vertex colour multiplies its image.
+    assert [bool((m.get("extras") or {}).get("tintByVertexColor")) for m in mats] == [False, True, False]

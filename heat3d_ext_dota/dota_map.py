@@ -507,6 +507,108 @@ def tree_kinds(model: str, placed: list[Entity], mesh: tuple[np.ndarray, np.ndar
     return kinds
 
 
+# ------------------------------------------------------------------ the tints the world nodes set
+
+_TINT = re.compile(r"m_vTintColor\s*=\s*\[([^\]]*)\]")
+_DRAW = re.compile(r"m_nDrawCallIndex\s*=\s*(-?\d+)")
+_MODEL = re.compile(r'm_renderableModel\s*=\s*resource:"([^"]*)"')
+_FRAGMENT = re.compile(r"(.+)_fragment(\d+)$")
+_ROW = re.compile(r"^\s*\[\s*(-?[\d.e+-]+)\s*,\s*(-?[\d.e+-]+)\s*,\s*(-?[\d.e+-]+)\s*,\s*(-?[\d.e+-]+)\s*\],?\s*$")
+#: A scene object and an exported node are the same copy when their origins are this close (game units).
+TINT_MATCH = 8.0
+
+
+def parse_tints(text: str) -> tuple[dict, dict]:
+    """
+    The tints a world node (`.vwnod`, Source2Viewer's text) sets on what it draws, which the glTF export leaves
+    out (rocks, bones, cliffs and foliage the map colours per placement): ({aggregate model stem: {draw call:
+    sRGB}}, {model stem: [(sRGB, origin in game units)] per scene object}). Aggregates carry one byte colour per
+    draw call, scene objects one 0..1 colour for the whole copy.
+    """
+    aggregates: dict = {}
+    objects: dict = {}
+    agg: dict = {}
+    draw = None
+    tint = None
+    rows: list = []
+    for line in text.splitlines():
+        if "m_aggregateMeshes" in line:
+            agg, draw = {}, None
+            continue
+        if "m_vTransform" in line:
+            rows = []
+            continue
+        m = _ROW.match(line)
+        if m:
+            rows.append(float(m.group(4)))
+            continue
+        m = _DRAW.search(line)
+        if m:
+            draw = int(m.group(1))
+            continue
+        m = _TINT.search(line)
+        if m:
+            v = [float(x) for x in m.group(1).replace(",", " ").split()][:3]
+            if draw is not None:
+                agg[draw] = tuple(c / 255 for c in v)
+                draw = None
+            else:
+                tint = tuple(v)
+            continue
+        m = _MODEL.search(line)
+        if m:
+            stem = Path(m.group(1)).stem.lower()
+            if agg:
+                aggregates[stem] = agg
+            elif tint is not None:
+                origin = tuple(rows[:3]) if len(rows) >= 3 else (0.0, 0.0, 0.0)
+                objects.setdefault(stem, []).append((tint, origin))
+            agg, draw, tint, rows = {}, None, None, []
+    return aggregates, objects
+
+
+def tint_lookup(aggregates: dict, objects: dict):
+    """The tint of a primitive of the world export (s2tex.Prim): an aggregate's by its draw call; a scene
+    object's by its model name and, where the model is placed more than once in different tints, by the copy
+    whose origin is nearest the node's (within TINT_MATCH game units)."""
+    placed = {k: (np.array([t for t, _ in v], np.float32), np.array([o for _, o in v], np.float64))
+              for k, v in objects.items()}
+
+    def tint(prim):
+        for name in (prim.mesh.split(".")[0], prim.node.split(".")[0]):
+            name = name.lower()
+            m = _FRAGMENT.match(name)
+            if m and m.group(1) in aggregates:
+                # Source2Viewer writes each draw call of an aggregate as its own mesh, `<model>_fragment<n>`, n from 1.
+                return aggregates[m.group(1)].get(int(m.group(2)) - 1)
+            if name in aggregates:
+                return aggregates[name].get(prim.index)
+            if name in placed:
+                tints, origins = placed[name]
+                if (tints == tints[0]).all():
+                    return tuple(float(c) for c in tints[0])
+                at = to_game(np.asarray([prim.origin], np.float64))[0]
+                d = np.linalg.norm(origins - at, axis=1)
+                k = int(d.argmin())
+                return tuple(float(c) for c in tints[k]) if d[k] <= TINT_MATCH else None
+        return None
+
+    return tint
+
+
+def world_tints(tool: Path, vpk: Path, out: Path):
+    """tint_lookup over every world node of the map, or None when Source2Viewer gives none."""
+    _run(tool, vpk, [f"maps/{vpk.stem}/worldnodes/"], out, extensions="vwnod_c")
+    aggregates: dict = {}
+    objects: dict = {}
+    for f in sorted(Path(out).rglob("*.vwnod")):
+        a, o = parse_tints(f.read_text(encoding="utf-8", errors="replace"))
+        aggregates.update(a)
+        for k, v in o.items():
+            objects.setdefault(k, []).extend(v)
+    return tint_lookup(aggregates, objects) if aggregates or objects else None
+
+
 def textured_level(
     world: Path,
     terrain: list[tuple[str, np.ndarray, np.ndarray]],
@@ -518,9 +620,10 @@ def textured_level(
     detail: float = 0.0,
     say: Callable[[str], None] = lambda _: None,
     trees: str = "plants",
+    tint=None,
 ) -> tuple[Level, dict]:
     """
-    The level as the game draws it: the map's world render (terrain in its
+    The level as the game draws it (`tint`: world_tints, the colours the world nodes set per placement): the map's world render (terrain in its
     painted layers, cliffs, props, water) and the buildings in their
     materials (scene 0); trees (`trees` "plants", the default) as instanced
     kinds, each model in its own shape with its turned solid as the coarser
@@ -533,7 +636,7 @@ def textured_level(
     w = s2tex.Writer(GENERATOR)
     stats: dict = {"drawn": 0, "textured": 0}
     doc, blob = glb.read(world)
-    pieces, looks = s2tex.world_parts(doc, blob, images, GROUND, stats=stats)
+    pieces, looks = s2tex.world_parts(doc, blob, images, GROUND, stats=stats, tint=tint)
     del doc, blob
     # Buildings and trees come on top (about 0.3M triangles): the world gets the rest of the budget.
     pieces = s2tex.thin(pieces, looks, s2tex.LEVEL_BUDGET - 500_000, stats=stats)
@@ -700,8 +803,10 @@ def export_map(
             s2tex.fetch(tool, [vpk, folder / "pak01_dir.vpk"], s2tex.wanted_textures(docs), have, tmp / "more")
             del docs
             images = s2tex.Images(tmp, s2tex.LEVEL_SIDE, s2tex.LEVEL_SURFACE_SIDE)
+            tint = world_tints(tool, vpk, tmp / "nodes")
             level, stats = textured_level(world, terrain, entities, models, model_docs if wanted else {}, images, out,
-                                          detail, say, trees=trees)
+                                          detail, say, trees=trees, tint=tint)
+            say(f"tinted by the world nodes: {stats.get('tinted', 0):,} triangles")
             line = (f"{out}: {stem}, {stats['drawn']:,} triangles drawn ({stats['textured']:,} textured, "
                     f"{stats['images']} images, {stats['image_mb']:.1f} MB); {level.trees:,} trees, "
                     f"{level.buildings:,} buildings")
