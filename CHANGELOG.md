@@ -2,6 +2,16 @@
 
 ## 0.16.0 (unreleased)
 
+- Replays: what each hero does, as the replay itself records it, as rows of the match table: when a cast begins and
+  whether it is broken off (`cast_start`, `cast_stop`), how long a channel is held (`channel_end`), every swing and shot
+  (`attack`, `attack_stop`), the hero's states from the game's own flags (`status`, `status_end`: stunned, silenced,
+  rooted, hexed, disarmed, invisible, immune ...), another form (`transform`), and what abilities put into the world
+  (`ability_object`, `ability_object_end`: projectiles with their way, the places of effects). What names no ability is
+  counted in the match document (`doing.unnamed`) and left out. Files converted before have none of it: convert again.
+- Replays: which cast an order belongs to is read from the order's own ability; matching by time is the fallback.
+- `catalog`: each ability's area (`area`: a circle, a line or a cone, with `keys` naming the game's values it is from)
+  and its projectile speed. An ability whose values leave open which length is meant has none.
+
 - Every conversion checks itself: are all people of the replay there, inside the map, moving at a plausible speed,
   for the whole length, with their kills and the winner? The answer, `good` or `incomplete` with the reason, is in the
   table's footer (`heat3d_check`), in the match document (`selfCheck.check`) and on one `HEAT3D_CHECK` line per file

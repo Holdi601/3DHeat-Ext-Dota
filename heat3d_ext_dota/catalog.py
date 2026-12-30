@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import kv
+from . import areas, kv
 
 FORMAT = "3dheat-catalog"
 GAME = "dota"
@@ -141,6 +141,14 @@ def _ability(aid: str, entry: dict, names: dict[str, str], ids: dict[str, int], 
     radii = ability_radii(values)
     if "radius" in radii:
         numbers["radius"] = radii["radius"]
+    behaviour = [b.strip().removeprefix("DOTA_ABILITY_BEHAVIOR_").lower()
+                 for b in str(entry.get("AbilityBehavior", "")).split("|") if b.strip()]
+    area, more = areas.area(values, behaviour, _levels)
+    numbers.update(more)
+    if area and area["shape"] == "circle":
+        numbers["radius"] = area["radius"]
+    elif area:
+        numbers.pop("radius", None)
     if aid in ids:
         numbers["id"] = ids[aid]
     name = names.get(f"dota_tooltip_ability_{aid}".lower(), "") or aid.replace("_", " ").title()
@@ -149,8 +157,8 @@ def _ability(aid: str, entry: dict, names: dict[str, str], ids: dict[str, int], 
          "group": of, "nation": "", "aliases": [aid], "owner": owner, "model": "", "numbers": numbers}
     if "radii" in radii:
         e["radii"] = radii["radii"]
-    behaviour = [b.strip().removeprefix("DOTA_ABILITY_BEHAVIOR_").lower()
-                 for b in str(entry.get("AbilityBehavior", "")).split("|") if b.strip()]
+    if area:
+        e["area"] = area
     if behaviour:
         e["behaviour"] = behaviour
     damage = str(entry.get("AbilityUnitDamageType", "")).strip().removeprefix("DAMAGE_TYPE_").lower()

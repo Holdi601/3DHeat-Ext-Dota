@@ -498,7 +498,22 @@ class Keeper:
         if m.HasField("position") and (m.position.x or m.position.y):
             x, y = float(m.position.x), float(m.position.y)
         ability = float(m.ability_id) if m.HasField("ability_id") and m.ability_id > 0 else None
-        self.events.append((tick, "order", slot, x, y, order, ability, _target(manager, m.target_index)))
+        used = manager.find(int(m.ability_id) & 0x3FFF) if ability is not None else None
+        self.events.append((tick, "order", slot, x, y, order, ability, self._target(manager, m.target_index),
+                            self._entity_name(used) if used is not None else ""))
+
+    def _entity_name(self, e: Any) -> str:
+        """An entity by the game's name for it (`hero_axe`, `lina_dragon_slave`); "" where it has none."""
+        tables = getattr(self.p, "string_tables", None)
+        table = tables.get_by_name("EntityNames") if tables is not None else None
+        i = e.get("m_pEntity.m_nameStringTableIndex")
+        item = table.items.get(i) if table is not None and isinstance(i, int) and i >= 0 else None
+        return item[0].removeprefix("npc_dota_") if item else ""
+
+    def _target(self, manager: Any, index: int) -> str:
+        """What an order targets: the entity's name, else its class."""
+        e = manager.find(index) if manager is not None and index and index > 0 else None
+        return (self._entity_name(e) or e.get_class_name()) if e is not None else ""
 
     # ------------------------------------------------------------ string tables
 
@@ -652,14 +667,6 @@ class Keeper:
             _with_time(part.path, out, at, DICTIONARY[what])
             files.append(out.name)
         return completeness(self.types, files, self.errors)
-
-
-def _target(manager: Any, index: int) -> str:
-    """What an order targets, by its entity's name where it has one."""
-    if manager is None or not index or index < 0:
-        return ""
-    e = manager.find(index)
-    return e.get_class_name() if e is not None else ""
 
 
 def _with_time(part: Path, out: Path, at: Callable[[int], float], dictionary: list[str]) -> None:

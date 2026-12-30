@@ -3,7 +3,8 @@ Where an ability was aimed: its order's point and target, put into the `ability`
 
 The combat log says that an ability went off, whose, at what level and often the unit it hit. The point on the ground
 is only in the player's order, which names the ability by a number of its own: the ability's object in that match.
-Which ability a number is, is learned from the casts that follow the orders at once. The order is recorded; that it
+Which ability a number is, the replay's own object says (`orderAbility`); where it was not found, it is learned from
+the casts that follow the orders at once. The order is recorded; that it
 belongs to this very cast is worked out here, so what comes from it is marked "paired", and what the combat log says
 itself "recorded". A cast without a fitting order gets nothing.
 """
@@ -57,7 +58,7 @@ def pair(events: list[Any]) -> dict[str, int]:
             count["casts"] += 1
             c.aim = {"target": c.other, "targetFrom": RECORDED} if c.other else {}
             i = bisect.bisect_right(times, c.time + SLACK_S) - 1
-            while i >= 0 and c.time - times[i] <= ORDER_S and named.get(own[i].value) != c.text:
+            while i >= 0 and c.time - times[i] <= ORDER_S and (own[i].aim.get("orderAbility") or named.get(own[i].value)) != c.text:
                 i -= 1
             if i < 0 or c.time - times[i] > ORDER_S:
                 continue

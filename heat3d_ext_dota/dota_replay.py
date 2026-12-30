@@ -262,6 +262,20 @@ class _Sampler:
             parser.on_entity(lambda e, op: self._entity(e, op) if e.get_class_name() in names else None)
             parser.on_entity(lambda e, op: self._unit(e, op) if e.get_class_name().startswith(UNIT_PREFIXES) else None)
         parser.on_tick_start(self._tick)
+        from . import doing
+        from .dota_keep import protos
+
+        #: What the heroes do (states, casts, attacks, projectiles), read beside the samples.
+        self.doing = doing.Watch(parser, self.heroes, lambda e: _short(self._name(e) or ""), self._pos, protos())
+
+    def heroes(self) -> dict[int, int]:
+        """The players' own heroes: entity index -> player slot."""
+        out = {}
+        for c in self.controllers.values():
+            slot, handle = c.get("m_nPlayerID"), c.get("m_hAssignedHero")
+            if isinstance(slot, int) and 0 <= slot <= 23 and handle not in (None, 0xFFFFFF):
+                out[handle & 0x3FFF] = slot
+        return out
 
     def _unit(self, e: Any, op: Any) -> None:
         if int(op) & 0x04:
@@ -418,6 +432,11 @@ def _parse_with_sampler(path: Path, step: int, keep: Path | None = None) -> tupl
             super().__init__(source)
             holder.append(_Sampler(self, step))
 
+        def _dispatch_inner(self, type_id: int, payload: bytes) -> None:
+            if holder:
+                holder[0].doing.message(type_id, payload)
+            super()._dispatch_inner(type_id, payload)
+
     class Keeping(Sampling):
         def __init__(self, source: Any) -> None:
             from .dota_keep import Keeper
@@ -506,19 +525,75 @@ def read(path: str | Path, hz: float = HZ, keep: str | Path | None = None, game:
     events = _events(match, by_hero, at, sampler)
     events += _more_events(match, by_hero, at)
     events.sort(key=lambda e: (e.tick, e.event))
+    did, counted = _doing(sampler, samples, events, at, end, game)
+    events = sorted(events + did, key=lambda e: (e.tick, e.event))
     units, named = _named_units(sampler, end, at, game, units_list)
     replay = Replay(match_id=int(match.match_id or _id_from_name(path)), players=players, samples=samples,
-                    events=events, info={**_info(match, path), "unitNames": named}, hz=hz, units=units,
+                    events=events, info={**_info(match, path), "unitNames": named, "doing": counted}, hz=hz, units=units,
                     more=_more(match, at))
     replay.combat_log = combat_columns(list(getattr(match, "combat_log", [])), at)
     if keeper is not None:
-        replay.events += [Event(tick, round(at(tick), 3), event, slot, x, y, None, other, value, text)
-                          for tick, event, slot, x, y, other, value, text in keeper.events]
+        replay.events += [Event(tick, round(at(tick), 3), event, slot, x, y, None, other, value, text,
+                                {"orderAbility": more[0]} if more and more[0] else {})
+                          for tick, event, slot, x, y, other, value, text, *more in keeper.events]
         replay.events.sort(key=lambda e: (e.tick, e.event))
         replay.document = {DOCUMENT_KEYS.get(k, k): v for k, v in keeper.document.items()}
         replay.completeness = keeper.finish(at, str(replay.match_id))
         replay.cross_check = cross_check(replay.players, replay.document.get("matchDetails"))
     return replay
+
+
+def _doing(sampler: Any, samples: list[Sample], events: list[Event], at: Callable[[int], float], end: int | None,
+           game: str | None) -> tuple[list[Event], dict[str, int]]:
+    """What the heroes did as the replay records it (`doing`), as events, and how many of each."""
+    import bisect
+
+    watch = getattr(sampler, "doing", None)
+    if watch is None:
+        return [], {}
+    of: dict[int, list[Sample]] = {}
+    for s in samples:
+        of.setdefault(s.slot, []).append(s)
+    ticks = {k: [s.tick for s in v] for k, v in of.items()}
+
+    def track(slot: int, tick: int) -> tuple[float, float, float] | None:
+        i = bisect.bisect_right(ticks.get(slot, []), tick) - 1
+        if i < 0:
+            return None
+        a, b = of[slot][i], of[slot][min(i + 1, len(of[slot]) - 1)]
+        f = min(1.0, (tick - a.tick) / (b.tick - a.tick)) if b.tick > a.tick else 0.0
+        return a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.z + (b.z - a.z) * f
+
+    def made(tick: int, event: str, slot: int, x: float | None = None, y: float | None = None, z: float | None = None,
+             other: str = "", value: float | None = None, text: str = "", aim: dict[str, Any] | None = None) -> Event:
+        return Event(tick, at(tick), event, slot, x, y, z, other, value, text, aim or {})
+
+    models, particles = _resource_names(watch, game)
+    used = [e for e in events if e.event in ("ability", "item")]
+    rows, counted = watch.rows(made, used, particles, watch.seen, lambda v: models.get(v, str(v)), track, TICK_RATE)
+    return [e for e in rows if end is None or e.tick <= end], counted
+
+
+def _resource_names(watch: Any, game: str | None) -> tuple[dict[int, str], dict[int, str]]:
+    """The models and particles the replay names by number, from the install's file names; none without an install."""
+    from . import doing, unit_names
+    from .dota_map import game_folder
+    from .vpk import Vpk
+
+    try:
+        names = Vpk(game_folder(game) / "pak01_dir.vpk").names()
+    except Exception:  # noqa: BLE001 - no install (a server): those rows are left out, the match is read
+        return {}, {}
+    wanted = {o["resource"] for o in [*watch.objects, *watch.linear.values(), *watch.kept] if "resource" in o}
+    seen = {v for m in watch.model.values() for _, v in m}
+    models: dict[int, str] = {}
+    for n in names:
+        if n.endswith(".vmdl_c") and n.startswith("models/"):
+            v = unit_names.model_id(n[:-2])
+            for k in (v, v - (1 << 64)):
+                if k in seen:
+                    models[k] = n.rsplit("/", 1)[1][:-7]
+    return models, doing.resource_names(names, wanted, watch.names.values())
 
 
 def _named_units(sampler: Any, end: int | None, at: Callable[[int], float], game: str | None,

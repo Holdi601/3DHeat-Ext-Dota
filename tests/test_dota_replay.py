@@ -469,7 +469,7 @@ def test_the_keeper_keeps_every_frame_message_entry_and_entity_and_counts_them(t
 
     # The table's rows: the ping where it was made, the order at its point, by the controller's player.
     assert keeper.events == [(900, "ping", 6, 1434.0, -3421.0, "", None, ""),
-                             (900, "order", 4, 1000.0, -2000.0, "move_to_position", None, "")]
+                             (900, "order", 4, 1000.0, -2000.0, "move_to_position", None, "", "")]
 
     packets = pq.read_table(tmp_path / "42.packets.parquet")
     assert packets.column_names[:2] == ["time", "tick"]

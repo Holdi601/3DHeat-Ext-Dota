@@ -211,6 +211,17 @@ options:
 
 Footer `heat3d` hints: kind `dota2-replay`, axes {'up': 'z', 'flipX': False, 'flipY': True, 'flipZ': False, 'scale': 1}.
 
+What the heroes do, as the replay records it (`event`; `text` the ability):
+
+| `event` | `value` | `other`, `text` |
+|---|---|---|
+| `cast_start` / `cast_stop` | seconds until it goes off / - | |
+| `channel_end` | seconds it was held | |
+| `attack` / `attack_stop` | seconds until it lands / - | |
+| `status` / `status_end` | | `text`: `stunned`, `silenced`, `rooted`, `disarmed`, `hexed`, `muted`, `invisible`, `invulnerable`, `immune`, `asleep`, `blind`, `feared`, `taunted` |
+| `transform` / `transform_end` | | `text`: the other model's name |
+| `ability_object` / `ability_object_end` | the thing's number, the same in both | `other`: `projectile` (its way: `x`, `y`, `z` to `toX`, `toY`, `toZ`) or `effect` (its place) |
+
 ### `<match>.units.parquet`
 
 Footer kind `dota2-replay-units`; extra columns `name`, `unitName`, `class`, `team`, `health`, `owner`, `match`, `mapSide`, `mapSideFrom`.

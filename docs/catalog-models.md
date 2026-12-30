@@ -20,7 +20,9 @@ another place. Both need Dota 2; `models` needs Source2Viewer's CLI too, as
 attribute, attack type, roles, abilities and base numbers, each unit with its
 group (creep, neutral, building, summon, ward, courier) and numbers, each shop
 item with its cost, and each ability with its name, who has it, whether it is
-an ultimate, and its cooldown, mana cost and cast range per level. The viewer
+an ultimate, its cooldown, mana cost, cast range and projectile speed per level,
+and the ground it covers (`area`: a circle, line or cone; `keys` names the
+game's values the lengths are from). The viewer
 uses it to name, group and filter what a match holds.
 
 **`models`** exports each hero (with its default items) and each unit that
