@@ -359,19 +359,23 @@ def test_the_outline_light_a_hero_material_adds(tmp_path):
 def test_casts_the_scripts_name_no_animation_of_the_model_for():
     def a(cast="", channel="", slot=None, passive=False):
         return {"cast": cast, "channel": channel, "point": 0.0, "icon": "", "slot": slot, "passive": passive}
-    has = ("ACT_DOTA_CAST_TORNADO", "ACT_DOTA_CAST_ABILITY_2", "ACT_DOTA_CAST_ABILITY_3", "ACT_DOTA_OVERRIDE_ABILITY_1")
+    has = ("ACT_DOTA_CAST_TORNADO", "ACT_DOTA_CAST_ABILITY_2", "ACT_DOTA_CAST_ABILITY_3", "ACT_DOTA_OVERRIDE_ABILITY_1",
+           "ACT_DOTA_HERO_POWERCOGS_START", "ACT_DOTA_CAST_ABILITY_ROT")
     info = vmdl.ModelInfo(anims=[vmdl.Anim(x.lower(), x) for x in has])
     doing = {
         "hero_tornado": a("ACT_INVALID", slot=1),  # by its own name
         "hero_hook": a("ACT_DOTA_CAST_ABILITY_1"),  # the model has the number as an override only
         "hero_spray": a("ACT_INVALID", slot=2),  # by its place
+        "hero_power_cogs": a("ACT_DOTA_CAST_ABILITY_7"),  # written together, in parts
+        "hero_rot": a("ACT_DOTA_CAST_ABILITY_8"),
         "hero_third": a("ACT_INVALID", slot=3),  # its place is another's
         "hero_ult": a("ACT_DOTA_CAST_ABILITY_3", slot=4),  # as the script says
         "hero_aura": a("ACT_DOTA_CAST_ABILITY_1", passive=True),  # never cast
     }
     assert heroes.by_the_models_names(info, doing) == {
         "hero_tornado": "ACT_DOTA_CAST_TORNADO", "hero_hook": "ACT_DOTA_OVERRIDE_ABILITY_1",
-        "hero_spray": "ACT_DOTA_CAST_ABILITY_2"}
+        "hero_spray": "ACT_DOTA_CAST_ABILITY_2", "hero_power_cogs": "ACT_DOTA_HERO_POWERCOGS_START",
+        "hero_rot": "ACT_DOTA_CAST_ABILITY_ROT"}
     plan = heroes.clip_plan(info, doing, None)
     assert plan["cast:hero_hook"][0].activity == "ACT_DOTA_OVERRIDE_ABILITY_1"
     assert "cast:hero_third" not in plan and "cast:hero_aura" not in plan

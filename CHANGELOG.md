@@ -12,7 +12,7 @@
 - `catalog`: each ability's area (`area`: a circle, a line or a cone, with `keys` naming the game's values it is from)
   and its projectile speed. An ability whose values leave open which length is meant has none.
 - `models`: casts whose animation the scripts do not name, or name one the model does not have (Pudge's hook, ten of
-  Invoker's spells, Io, Slark, Gyrocopter ...: 39 casts of 20 heroes), by the model's own names for them.
+  Invoker's spells, Io, Slark, Gyrocopter ...: 49 casts of 26 heroes), by the model's own names for them.
 
 - Every conversion checks itself: are all people of the replay there, inside the map, moving at a plausible speed,
   for the whole length, with their kills and the winner? The answer, `good` or `incomplete` with the reason, is in the

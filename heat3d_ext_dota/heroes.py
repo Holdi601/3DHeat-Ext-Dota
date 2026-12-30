@@ -49,15 +49,24 @@ def abilities(entry: dict, shared: dict) -> dict[str, dict]:
     return out
 
 
+#: Casts neither the scripts nor the model's names give, as matches play them (every cast of 15 matches of 2026).
+SEEN = {
+    "gyrocopter_call_down": "ACT_DOTA_OVERRIDE_ABILITY_4", "monkey_king_primal_spring": "ACT_DOTA_MK_SPRING_CAST",
+    "monkey_king_wukongs_command": "ACT_DOTA_MK_FUR_ARMY", "tiny_toss_tree": "ACT_DOTA_CAST_ABILITY_4_END",
+}
+
+
 def by_the_models_names(info: vmdl.ModelInfo, doing: dict[str, dict]) -> dict[str, str]:
     """
     The cast activity of the abilities whose script names none, or one the model does not have (the game's code starts
     those), by the names the model itself gives its activities: after the ability (`ACT_DOTA_CAST_TORNADO` for
-    `invoker_tornado`), else the script's own number as an override (`ACT_DOTA_OVERRIDE_ABILITY_1` for
-    `ACT_DOTA_CAST_ABILITY_1`), else after its place on the hero's bar, where no script gives that activity to
-    another. Nothing for one the model has no such name for.
+    `invoker_tornado`, `.._START` where it has several parts), else the script's own number as an override
+    (`ACT_DOTA_OVERRIDE_ABILITY_1` for `ACT_DOTA_CAST_ABILITY_1`), else after its place on the hero's bar, where no
+    script gives that activity to another, else as matches show it (`SEEN`). Nothing for one the model has no such
+    name for.
     """
     has = {a.activity for a in info.anims}
+    plain = {x.replace("_", ""): x for x in sorted(has, reverse=True)}
     given = {x for a in doing.values() for x in (a["cast"], a["channel"])}
     out: dict[str, str] = {}
     for aid, a in doing.items():
@@ -65,12 +74,14 @@ def by_the_models_names(info: vmdl.ModelInfo, doing: dict[str, dict]) -> dict[st
         if a.get("passive") or a["cast"] in has or silent and not NO_ACTIVITY.match(a["channel"]):
             continue
         words = aid.upper().split("_")
-        names = [f"ACT_DOTA_{p}{'_'.join(words[k:])}" for k in range(len(words)) for p in ("CAST_", "")]
+        names = [f"ACT_DOTA_{p}{'_'.join(words[k:])}" for k in range(len(words)) for p in ("CAST_", "CAST_ABILITY_", "")]
+        names = [plain.get((n + e).replace("_", ""), n) for n in names for e in ("", "_START")]
         names = [n for n in names if n not in STATES.values() and n != TELEPORT[1] and len(n) > 13]
         if not silent:
             names.append(a["cast"].replace("_CAST_ABILITY_", "_OVERRIDE_ABILITY_"))
         elif a.get("slot"):
             names += [f"ACT_DOTA_CAST_ABILITY_{a['slot']}", f"ACT_DOTA_OVERRIDE_ABILITY_{a['slot']}"]
+        names.append(SEEN.get(aid, ""))
         hit = next((n for n in names if n in has and n not in given), None)
         if hit:
             out[aid] = hit
