@@ -49,8 +49,8 @@ options:
 
 ```text
 usage: heat3d-dota-maps level [-h] -o OUT [--game GAME]
-                              [--source2viewer SOURCE2VIEWER] [--collision-only]
-                              [--detail DETAIL] [--tree-outlines]
+                              [--source2viewer SOURCE2VIEWER] [--no-lod-steps]
+                              [--collision-only] [--detail DETAIL] [--tree-outlines]
                               [map]
 
 positional arguments:
@@ -65,6 +65,9 @@ options:
   --source2viewer SOURCE2VIEWER
                         Source2Viewer-CLI's path (default: HEAT3D_SOURCE2VIEWER, PATH,
                         then the current folder and this tool's)
+  --no-lod-steps        keep the drawn map as one mesh (default: its structures in
+                        cells with simplified shapes for the distance, so 3DHeat's
+                        Level detail has steps; Full stays the map as written)
   --collision-only      the collision mesh, trees and buildings untextured (as before
                         0.8.0; small and quick)
   --detail DETAIL       buildings' vertex clustering cell in game units (default 0:
@@ -213,6 +216,10 @@ Footer `heat3d` hints: kind `dota2-replay`, axes {'up': 'z', 'flipX': False, 'fl
 Footer kind `dota2-replay-units`; extra columns `name`, `unitName`, `class`, `team`, `health`, `owner`, `match`, `mapSide`, `mapSideFrom`.
 
 `unitName` says what the unit is (`npc_dota_creep_goodguys_ranged`, `npc_dota_neutral_kobold`; the entity name says only `npc_dota_creep_lane`): the unit's `m_iUnitNameIndex`, its place on the game's unit list (the heroes in `npc_heroes.txt` order, then `npc_units.txt`), read from the Dota 2 install or a list written by `units` (`--units`, HEAT3D_DOTA_UNITS). A replay of another patch is placed on the list by each unit's model (`m_hModel`), in order; a unit it cannot place stays empty. The match document's `unitNames` says which list was used and how many unit rows were named.
+
+### Who won
+
+Every row of the heroes' table: `won` and `matchWon` (1 or 0), `round` (1) and `roundEndReason` (`objective`).
 
 ### Map side
 

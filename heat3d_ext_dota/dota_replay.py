@@ -76,6 +76,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from . import heat3d_check
+
 #: Ticks a second in a Dota 2 replay.
 TICK_RATE = 30
 #: Samples a second per hero: every fourth tick.
@@ -1218,7 +1220,10 @@ def write(replay: Replay, folder: str | Path) -> tuple[Path, Path]:
     name = str(replay.match_id)
     data = folder / f"{name}.parquet"
     doc = folder / f"{name}.match.json"
-    heroes = table(replay)
+    document = summary(replay)
+    # A Dota match ends with an Ancient destroyed (or given up).
+    heroes = heat3d_check.with_outcome(table(replay), document.get("winner"), "objective")
+    heroes = heat3d_check.stamp(heroes, document, "dota")
     pq.write_table(heroes, data, compression="snappy", row_group_size=256_000)
     sides = {"heroes": side_check(heroes)}
     if replay.units:
@@ -1230,7 +1235,6 @@ def write(replay: Replay, folder: str | Path) -> tuple[Path, Path]:
 
         pq.write_table(pa.table(replay.combat_log), folder / f"{name}.combatlog.parquet", compression="zstd")
     # Compact: the parser's data runs to megabytes.
-    document = summary(replay)
     document["selfCheck"]["mapSide"] = {"rule": "declared: Radiant 1, Dire 2", **sides}
     doc.write_text(json.dumps(document, ensure_ascii=False, default=str, separators=(",", ":")), encoding="utf-8")
     return data, doc

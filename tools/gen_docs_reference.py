@@ -48,6 +48,8 @@ def outputs():
             "written by `units` (`--units`, HEAT3D_DOTA_UNITS). A replay of another patch is placed on the list by "
             "each unit's model (`m_hModel`), in order; a unit it cannot place stays empty. The match document's "
             "`unitNames` says which list was used and how many unit rows were named.", "",
+            "### Who won", "", "Every row of the heroes' table: `won` and `matchWon` (1 or 0), `round` (1) and `roundEndReason` "
+            "(`objective`).", "",
             "### Map side", "", "In both tables, every row says which side of the map its team plays: `mapSide` (int8) "
             "1 for Radiant (the south-west base), 2 for Dire (the north-east base), 0 for a row of no team (neutral "
             "creeps, spectators); `mapSideFrom` says how: `declared` (the replay states the row's team, Radiant or "

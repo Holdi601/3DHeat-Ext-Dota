@@ -178,6 +178,11 @@ def test_every_row_says_its_map_side_radiant_1_dire_2(tmp_path):
     assert {"mapSide", "mapSideFrom"} <= set(json.loads(t.schema.metadata[b"heat3d"])["columns"]["extra"])
     for row in t.to_pylist():
         assert (row["mapSide"], row["mapSideFrom"]) == ({"Radiant": 1, "Dire": 2}[row["team"]], "declared")
+        assert (row["won"], row["matchWon"], row["roundEndReason"]) == (*[int(row["team"] == "Radiant")] * 2, "objective")
+    # Is the replay whole? The verdict is in the table's footer and in the document.
+    verdict = json.loads(t.schema.metadata[b"heat3d_check"])
+    assert verdict["game"] == "dota" and {c["id"]: c["ok"] for c in verdict["checks"]}["winner"] is True
+    assert json.loads(doc.read_text(encoding="utf-8"))["selfCheck"]["check"] == verdict
     units = pq.read_table(tmp_path / "42.units.parquet")
     assert units.column("team").to_pylist() == ["Radiant", "Dire", "4"]
     assert units.column("mapSide").to_pylist() == [1, 2, 0]

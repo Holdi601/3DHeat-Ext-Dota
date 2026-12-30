@@ -84,6 +84,7 @@ def cmd_units(args) -> int:
 
 def cmd_convert(args) -> int:
     from . import dota_replay as d
+    from . import heat3d_check
     from .match_name import settle, stem_of
 
     files, folders = replays_in(args.replay, args.game)
@@ -110,6 +111,7 @@ def cmd_convert(args) -> int:
             continue
         print(data)
         print(doc)
+        heat3d_check.report(data)
         done += 1
     if failed or (unread and done):
         return 1
