@@ -621,6 +621,7 @@ def textured_level(
     say: Callable[[str], None] = lambda _: None,
     trees: str = "plants",
     tint=None,
+    lod_steps: bool = True,
 ) -> tuple[Level, dict]:
     """
     The level as the game draws it (`tint`: world_tints, the colours the world nodes set per placement): the map's world render (terrain in its
@@ -734,6 +735,11 @@ def textured_level(
         w.scenes[1]["name"] = "collision"
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     w.write(out, extras={"heat3dLevelFormat": LEVEL_FORMAT})
+    if lod_steps:
+        # Detail steps for 3DHeat (3DHeat-GameFiles lod-steps): structures in cells with simplified shapes.
+        from heat3d_gamefiles.lodcells import add_lod_steps
+
+        add_lod_steps(out)
     stats.update(trees=trees, buildings=buildings, images=len(images.blobs),
                  image_mb=sum(len(b) for b, _ in images.blobs) / 1e6, failed=len(images.failed))
     return Level(level.parts, trees, buildings, sorted(missing)), stats
@@ -748,11 +754,13 @@ def export_map(
     say: Callable[[str], None] = lambda _: None,
     textures: bool = True,
     trees: str = "plants",
+    lod_steps: bool = True,
 ) -> str:
     """Writes the map's level to `out`; returns a line saying what it holds. Without `textures`, the collision mesh,
     trees and buildings untextured, as before 0.8.0. `trees`: "plants" (instanced, each model in its own shape) or
     "outlines" (their turned solids in one part, as before 0.12.0); `detail`: the buildings' clustering cell (0, the
-    default: every triangle)."""
+    default: every triangle); `lod_steps`: the textured level's structures in cells with simplified shapes for the distance
+    (3DHeat-GameFiles lod-steps), so 3DHeat's Level detail has steps."""
     folder = game_folder(game)
     vpk = find_vpk(name, folder)
     tool = find_source2viewer(source2viewer)
@@ -805,7 +813,7 @@ def export_map(
             images = s2tex.Images(tmp, s2tex.LEVEL_SIDE, s2tex.LEVEL_SURFACE_SIDE)
             tint = world_tints(tool, vpk, tmp / "nodes")
             level, stats = textured_level(world, terrain, entities, models, model_docs if wanted else {}, images, out,
-                                          detail, say, trees=trees, tint=tint)
+                                          detail, say, trees=trees, tint=tint, lod_steps=lod_steps)
             say(f"tinted by the world nodes: {stats.get('tinted', 0):,} triangles")
             line = (f"{out}: {stem}, {stats['drawn']:,} triangles drawn ({stats['textured']:,} textured, "
                     f"{stats['images']} images, {stats['image_mb']:.1f} MB); {level.trees:,} trees, "

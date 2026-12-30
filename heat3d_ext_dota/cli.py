@@ -58,7 +58,8 @@ def cmd_level(args) -> int:
         line = dota_map.export_map(args.map, args.out, game=args.game, source2viewer=args.source2viewer,
                                    detail=args.detail, say=lambda text: print(text, file=sys.stderr),
                                    textures=not args.collision_only,
-                                   trees="outlines" if args.tree_outlines else "plants")
+                                   trees="outlines" if args.tree_outlines else "plants",
+                                   lod_steps=not args.no_lod_steps)
     except FileNotFoundError as e:
         print(f"heat3d-dota-maps: {e}", file=sys.stderr)
         return 2
@@ -142,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("map", nargs="?", default="dota", help="the map's name as list prints it (default: dota) or the path to its .vpk")
     p.add_argument("-o", "--out", required=True, help="the .glb to write")
     where(p)
+    p.add_argument("--no-lod-steps", action="store_true",
+                   help="keep the drawn map as one mesh (default: its structures in cells with simplified shapes for the distance, so 3DHeat's Level detail has steps; Full stays the map as written)")
     p.add_argument("--collision-only", action="store_true",
                    help="the collision mesh, trees and buildings untextured (as before 0.8.0; small and quick)")
     p.add_argument("--detail", type=float, default=0.0,
