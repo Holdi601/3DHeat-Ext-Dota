@@ -33,6 +33,7 @@ def abilities(entry: dict, shared: dict) -> dict[str, dict]:
     """A hero's or unit's abilities by id: the activities of cast and channel, the cast point (s), the icon."""
     own = entry.get("AbilityDefinitions") if isinstance(entry.get("AbilityDefinitions"), dict) else {}
     ids = [v for k, v in entry.items() if re.match(r"^Ability\d+$", k) and isinstance(v, str)] + list(own)
+    slots = {v: int(k[7:]) for k, v in entry.items() if re.match(r"^Ability[1-6]$", k) and isinstance(v, str)}
     out: dict[str, dict] = {}
     for aid in ids:
         if not aid or aid in out or aid.startswith(HIDDEN):
@@ -43,7 +44,36 @@ def abilities(entry: dict, shared: dict) -> dict[str, dict]:
         values = d.get("AbilityValues") if isinstance(d.get("AbilityValues"), dict) else {}
         out[aid] = {"cast": str(d.get("AbilityCastAnimation", "")), "channel": str(d.get("AbilityChannelAnimation", "")),
                     "point": number(d.get("AbilityCastPoint", values.get("AbilityCastPoint"))),
-                    "icon": str(d.get("AbilityTextureName") or aid)}
+                    "icon": str(d.get("AbilityTextureName") or aid), "slot": slots.get(aid),
+                    "passive": "BEHAVIOR_PASSIVE" in str(d.get("AbilityBehavior", ""))}
+    return out
+
+
+def by_the_models_names(info: vmdl.ModelInfo, doing: dict[str, dict]) -> dict[str, str]:
+    """
+    The cast activity of the abilities whose script names none, or one the model does not have (the game's code starts
+    those), by the names the model itself gives its activities: after the ability (`ACT_DOTA_CAST_TORNADO` for
+    `invoker_tornado`), else the script's own number as an override (`ACT_DOTA_OVERRIDE_ABILITY_1` for
+    `ACT_DOTA_CAST_ABILITY_1`), else after its place on the hero's bar, where no script gives that activity to
+    another. Nothing for one the model has no such name for.
+    """
+    has = {a.activity for a in info.anims}
+    given = {x for a in doing.values() for x in (a["cast"], a["channel"])}
+    out: dict[str, str] = {}
+    for aid, a in doing.items():
+        silent = NO_ACTIVITY.match(a["cast"])
+        if a.get("passive") or a["cast"] in has or silent and not NO_ACTIVITY.match(a["channel"]):
+            continue
+        words = aid.upper().split("_")
+        names = [f"ACT_DOTA_{p}{'_'.join(words[k:])}" for k in range(len(words)) for p in ("CAST_", "")]
+        names = [n for n in names if n not in STATES.values() and n != TELEPORT[1] and len(n) > 13]
+        if not silent:
+            names.append(a["cast"].replace("_CAST_ABILITY_", "_OVERRIDE_ABILITY_"))
+        elif a.get("slot"):
+            names += [f"ACT_DOTA_CAST_ABILITY_{a['slot']}", f"ACT_DOTA_OVERRIDE_ABILITY_{a['slot']}"]
+        hit = next((n for n in names if n in has and n not in given), None)
+        if hit:
+            out[aid] = hit
     return out
 
 
@@ -61,8 +91,9 @@ def clip_plan(info: vmdl.ModelInfo, doing: dict[str, dict], attack_point: float 
         put(name, activity, attack_point if name == "attack" else None)
     if info.idle:
         out["idle"] = (next((a for a in info.anims if a.name == info.idle), vmdl.Anim(info.idle, loop=True)), None)
+    unnamed = by_the_models_names(info, doing)
     for aid, a in doing.items():
-        put(f"cast:{aid}", a["cast"], a["point"])
+        put(f"cast:{aid}", unnamed.get(aid, a["cast"]), a["point"])
         put(f"channel:{aid}", a["channel"])
     put(*TELEPORT)
     return out

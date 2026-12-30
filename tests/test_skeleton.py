@@ -355,3 +355,23 @@ def test_the_outline_light_a_hero_material_adds(tmp_path):
     assert s2tex.rim_light("hero.vfx", {}, {"g_flRimLightScale": 80}, {}, images)[0] == 1.0  # never above full
     assert s2tex.rim_light("hero.vfx", {}, {}, {}, images) is None
     assert s2tex.rim_light("csgo_complex.vfx", {}, {"g_flRimLightScale": 8}, {}, images) is None
+
+def test_casts_the_scripts_name_no_animation_of_the_model_for():
+    def a(cast="", channel="", slot=None, passive=False):
+        return {"cast": cast, "channel": channel, "point": 0.0, "icon": "", "slot": slot, "passive": passive}
+    has = ("ACT_DOTA_CAST_TORNADO", "ACT_DOTA_CAST_ABILITY_2", "ACT_DOTA_CAST_ABILITY_3", "ACT_DOTA_OVERRIDE_ABILITY_1")
+    info = vmdl.ModelInfo(anims=[vmdl.Anim(x.lower(), x) for x in has])
+    doing = {
+        "hero_tornado": a("ACT_INVALID", slot=1),  # by its own name
+        "hero_hook": a("ACT_DOTA_CAST_ABILITY_1"),  # the model has the number as an override only
+        "hero_spray": a("ACT_INVALID", slot=2),  # by its place
+        "hero_third": a("ACT_INVALID", slot=3),  # its place is another's
+        "hero_ult": a("ACT_DOTA_CAST_ABILITY_3", slot=4),  # as the script says
+        "hero_aura": a("ACT_DOTA_CAST_ABILITY_1", passive=True),  # never cast
+    }
+    assert heroes.by_the_models_names(info, doing) == {
+        "hero_tornado": "ACT_DOTA_CAST_TORNADO", "hero_hook": "ACT_DOTA_OVERRIDE_ABILITY_1",
+        "hero_spray": "ACT_DOTA_CAST_ABILITY_2"}
+    plan = heroes.clip_plan(info, doing, None)
+    assert plan["cast:hero_hook"][0].activity == "ACT_DOTA_OVERRIDE_ABILITY_1"
+    assert "cast:hero_third" not in plan and "cast:hero_aura" not in plan
