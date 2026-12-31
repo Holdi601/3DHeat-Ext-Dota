@@ -221,13 +221,13 @@ SPEC = Spec(
         Task(
             "replays", "Convert replays",
             [Input("src", "Folder with .dem replays", "folder", default=_replays),
-             Input("out", "Where the matches go", "folder", default=lambda levels: str(paths.data_dir() / "matches" / "dota"))],
+             Input("out", "Where the matches go", "folder", default=lambda levels: str(paths.converted_dir("dota2")))],
             lambda v, levels: ["heat3d-dota-replay", "convert", v["src"], "-o", v["out"]],
             help="each replay becomes the tables of one match the viewer opens",
         ),
     ],
     min_free_gb=2.0,
-    replays=Replays("dota", (".dem",), lambda r, out: ["heat3d-dota-replay", "convert", str(r), "-o", str(out)],
+    replays=Replays("dota2", (".dem",), lambda r, out: ["heat3d-dota-replay", "convert", str(r), "-o", str(out)],
                     info=_replay_info),
     notice="Not affiliated with or endorsed by Valve Corporation.",
 )
