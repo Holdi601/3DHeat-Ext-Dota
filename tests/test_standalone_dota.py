@@ -145,6 +145,8 @@ def test_catalogue_items_from_the_package(tmp_path):
 
 
 def test_tasks_and_tools(tmp_path):
+    from heat3d_ext_dota.app import paths
+
     assert S.SPEC.id == "heat3d-dota" and S.SPEC.repo == "Holdi601/3DHeat-Ext-Dota"
     assert S.SPEC.version == (Path(__file__).resolve().parents[1] / "VERSION").read_text().strip()
     assert [t.id for t in S.SPEC.tasks] == ["catalog", "models", "replays"]
@@ -154,7 +156,7 @@ def test_tasks_and_tools(tmp_path):
     assert entry.run_tool(S.SPEC, "heat3d-dota-replay", ["--help"]) == 0
     t = S.SPEC.tasks[2]
     assert t.argv({"src": "in", "out": "o"}, tmp_path) == ["heat3d-dota-replay", "convert", "in", "-o", "o"]
-    assert t.inputs[1].default(tmp_path).endswith(str(Path("matches") / "dota"))
+    assert t.inputs[1].default(tmp_path) == str(paths.converted_dir("dota2"))  # the library's own folder and name
     assert S.SPEC.replays.convert(Path("1.dem"), Path("o")) == ["heat3d-dota-replay", "convert", "1.dem", "-o", "o"]
 
 
